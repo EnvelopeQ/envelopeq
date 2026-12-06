@@ -35,6 +35,6 @@ body:
     id: expected
     attributes:
       label: Expected and actual behaviour
-      description: Include the error code (e.g. E203) if there is one.
+      description: Include the error code if there is one.
     validations:
       required: true

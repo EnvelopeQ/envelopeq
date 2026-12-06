@@ -9,7 +9,8 @@ Anything a tool can check is checked in CI, not in review.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
   `feat(kotlin): add OkHttp interceptor`, `fix(core): reject empty AAD`. The scope is the
   package or layer: `core`, `ffi`, `kotlin`, `swift`, `dart`, `node`, `dotnet`, `java`, `go`,
-  `web`, `spec`, `testbed`, `ci`, `docs`. The changelog and version come from these messages.
+  `web`, `spec`, `testbed`, `examples`, `ci`, `docs`, `deps`, `release`, or `repo` for
+  repository-wide files (`.github/`, root files). The changelog and version come from these messages.
 - No secret, key, plaintext body or whole envelope goes into a log, an error message or
   telemetry. Errors carry a code and a short description, never data.
 - Every public symbol has a doc comment with at least one sentence and, where useful, an example.
@@ -20,9 +21,15 @@ Anything a tool can check is checked in CI, not in review.
   breaking changes are allowed, but always documented.
 - Tests are not deleted, disabled or weakened to make CI pass. If a test is wrong, fix it in
   a separate commit that explains why.
-- Error codes are stable and come from the spec (`E1xx` format, `E2xx` crypto,
-  `E3xx` manifest and policy, `E4xx` replay). Every language maps them to its own error
-  type with the same code.
+- Error codes and their ranges are defined in `spec/` and are stable. Every language maps
+  them to its own error type with the same code. Until the spec lands (M1) the planned
+  ranges are provisional: `E1xx` format, `E2xx` crypto, `E3xx` manifest and policy,
+  `E4xx` replay.
+- Cryptographic primitives come only from [libcrux](https://github.com/cryspen/libcrux).
+  No layer implements its own primitive.
+- `spec/` and `test-vectors/` are the source of truth. They change only in a dedicated
+  `spec(...)` PR approved by both maintainers, never together with an implementation
+  change. A vector is never changed to make a test pass.
 
 ## Per language
 
@@ -34,7 +41,12 @@ Anything a tool can check is checked in CI, not in review.
 | Dart / Flutter | `dart format` | `flutter_lints` plus strict extra rules | `EnvelopeException` with `code`; `Future` API |
 | TypeScript / Node | Prettier (or Biome) | ESLint, `strict: true`, no `any` | `EnvelopeError extends Error` with `code`; ESM + CJS output; types shipped in the package |
 | C# | `dotnet format` | Nullable on, analyzers as errors | `EnvelopeException` with `Code`; async API with `CancellationToken` |
-| Go | `gofmt` | `golangci-lint`, `go vet`; no cgo | `*envelopeq.Error` with `Code`, `errors.Is` works; `context.Context` first argument |
+| Go | `gofmt` | `golangci-lint`, `go vet`; cgo only where the binding calls `ffi/` (see below) | `*envelopeq.Error` with `Code`, `errors.Is` works; `context.Context` first argument |
+
+Open question: how the Go binding reaches the core (cgo over `ffi/`, or the core compiled
+to WASM and run with a pure-Go runtime such as wazero) is decided by an ADR before the Go
+binding task (T4.6). The independent Go implementation used to cross-check vectors (T2.8)
+is a test tool, not the shipped binding, and stays pure Go.
 
 ## Shared names
 
@@ -55,6 +67,6 @@ in `docs/adr/`.
 - The PR title is a Conventional Commit message; PRs are squash-merged into one commit
   with that title.
 - The PR description follows the template: what and why, features touched in
-  `impact-map.yml`, how it was tested, what was not verified.
+  `impact-map.yml`, how it was tested, what was not verified, new dependencies.
 - Aim for at most ~400 changed lines, excluding generated code. Split larger work.
 - Commits on `main` are signed.

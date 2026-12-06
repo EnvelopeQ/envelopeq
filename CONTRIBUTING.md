@@ -14,14 +14,14 @@ Thanks for helping. EnvelopeQ is security software, so the process is strict.
 
 The specification (`spec/`) and test vectors (`test-vectors/`) are the source of truth.
 Changes there, in `core/src/crypto*` or in the release workflow break every language at
-once and need approval from both maintainers.
+once and need approval from both maintainers. GitHub enforces one code-owner approval;
+the second one is agreed between the maintainers, not enforced by a rule.
 
 Full rules: [docs/conventions.md](docs/conventions.md).
 
 ## Security issues
 
-Do not open a public issue for a vulnerability. Report it privately through
-GitHub's "Report a vulnerability" button on the Security tab.
+Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -13,12 +13,13 @@ node_modules/
 .gradle/
 local.properties
 .dart_tool/
-# .NET only: a bare bin/ would also hide Dart and npm CLI entrypoints
-**/dotnet*/**/bin/
-**/dotnet*/**/obj/
+# .NET (standard patterns). Not a bare bin/: that would hide Dart and npm CLI entrypoints.
+[Oo]bj/
+**/[Bb]in/[Dd]ebug/
+**/[Bb]in/[Rr]elease/
 .build/
 DerivedData/
-*.xcuserstate
+xcuserdata/
 
 # Local env and key material (never committed). Committed test fixtures need an explicit `!` exception.
 .env
@@ -30,3 +31,6 @@ DerivedData/
 *.p12
 *.jks
 *.keystore
+# Test vectors carry synthetic keys and must stay tracked.
+!test-vectors/**/*.pem
+!test-vectors/**/*.key
