@@ -159,6 +159,73 @@ test("dependency cycles are an error", () => {
   assert.match(errors.join("\n"), /cycle: F10-a -> F11-b -> F12-c -> F10-a/);
 });
 
+// --- CI jobs (always, jobs; read by scripts/affected) -------------------------
+
+const job = (paths, run = "true") => ({ paths, run });
+
+test("always and jobs are allowed at the top level", () => {
+  const m = { ...map(feature("F12-core", ["core/**"])), always: ["impact-map.yml"], jobs: { rust: job(["core/**"]) } };
+  assert.deepEqual(validateMap(m), []);
+});
+
+test("always must be a non-empty list of globs when present", () => {
+  for (const always of ["impact-map.yml", [], [""], [1]]) {
+    assert.match(validateMap({ ...map(feature("F00-repo", ["a"])), always }).join("\n"), /always must be/, String(always));
+  }
+});
+
+test("jobs must be a mapping of valid job names", () => {
+  assert.match(validateMap({ ...map(feature("F00-repo", ["a"])), jobs: [] }).join("\n"), /jobs must be a mapping/);
+  for (const bad of ["Rust", "a_b", "a.b", "*"]) {
+    const errors = validateMap({ ...map(feature("F00-repo", ["a"])), jobs: { [bad]: job(["a"]) } });
+    assert.match(errors.join("\n"), /invalid job name/, bad);
+  }
+});
+
+test("a job needs paths and run, and nothing else", () => {
+  const check = (j) => validateMap({ ...map(feature("F00-repo", ["a"])), jobs: { rust: j } }).join("\n");
+  assert.match(check({ run: "true" }), /rust: paths must be/);
+  assert.match(check({ paths: [], run: "true" }), /rust: paths must be/);
+  assert.match(check({ paths: ["a"] }), /rust: run must be/);
+  assert.match(check({ paths: ["a"], run: "" }), /rust: run must be/);
+  assert.match(check({ ...job(["a"]), tests: [] }), /rust: unknown key tests/);
+  assert.match(check("cargo test"), /rust must be a mapping/);
+});
+
+test("CI globs are literal paths or <dir>/**, so bash and impact-check read them alike", () => {
+  const check = (glob) => validateMap({ ...map(feature("F00-repo", ["a"])), always: [glob] }).join("\n");
+  for (const ok of ["impact-map.yml", ".github/workflows/**", "core/**", "rust-toolchain.toml"]) {
+    assert.equal(check(ok), "", ok);
+  }
+  for (const bad of ["*clippy.toml", "rust-toolchain*", "**/clippy.toml", "a/**/b", "a?.md", "a[1]", "x{a,b}", "a\\b"]) {
+    assert.match(check(bad), /literal path or end in \/\*\*/, bad);
+  }
+  assert.match(check("./core/**"), /without \.\//);
+  assert.match(check("/core/**"), /relative/);
+  const jobErrors = validateMap({ ...map(feature("F00-repo", ["a"])), jobs: { rust: job(["*.rs"]) } });
+  assert.match(jobErrors.join("\n"), /rust: path \*\.rs must be a literal path/);
+});
+
+test("CI globs may name paths that do not exist yet; features still must", () => {
+  const yaml = [
+    "version: 1",
+    "always: [impact-map.yml]",
+    "jobs:",
+    "  rust: {paths: ['core/**', '.cargo/**'], run: cargo test}",
+    "features:",
+    "  - id: F12-core",
+    "    description: Core",
+    "    paths: ['core/**', impact-map.yml]",
+    "",
+  ].join("\n");
+  assert.deepEqual(checkMap(yaml, ["core/a.rs", "impact-map.yml"]), []);
+});
+
+test("CI globs do not count as feature coverage", () => {
+  const m = { ...map(feature("F12-core", ["core/**"])), jobs: { rust: job(["Cargo.toml"]) } };
+  assert.deepEqual(checkCoverage(m, ["core/a.rs", "Cargo.toml"]).uncovered, ["Cargo.toml"]);
+});
+
 // --- coverage ---------------------------------------------------------------
 
 test("every file covered and every glob used: no findings", () => {

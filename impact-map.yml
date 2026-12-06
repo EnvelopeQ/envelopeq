@@ -1,8 +1,8 @@
 # Impact map: which feature owns which files, and what each feature builds on.
 #
 # Checked by scripts/impact-check (every tracked file must be covered; run `npm ci --prefix
-# scripts` first). Read by the review for direct and transitive impact, and by
-# scripts/affected (T0.3) to choose tests. CI runs the check once T0.3 (#3) adds the job.
+# scripts` first); the CI `repo` job runs it. Read by the review for direct and transitive
+# impact, and by scripts/affected to choose CI jobs (`always` and `jobs` below).
 #
 # Schema (version 1), one entry per feature:
 #   id:          F<nn>-<slug>, unique. Ranges:
@@ -19,7 +19,47 @@
 #
 # A file may belong to more than one feature. Add a feature or a path in the same PR that
 # adds the files; list only paths that exist.
+#
+# CI jobs (read by scripts/affected; every job also needs a job of the same name in
+# .github/workflows/ci.yml and an entry in `ci-ok.needs`):
+#   always:      globs; a changed file matching one selects every job.
+#   jobs:        <name>: {paths, run}. A changed file matching `paths` selects the job;
+#                `run` is its command. Names are lowercase letters, digits and `-`.
+#   CI globs are matched by bash, where `*` also matches `/`. So they are a literal path or
+#   end in `/**`, which mean the same in bash and here. They may name paths that do not
+#   exist yet (e.g. `.cargo/**`), so a new file is routed in the PR that adds it.
 version: 1
+
+always: [.github/workflows/**, scripts/**, impact-map.yml]
+
+jobs:
+  rust:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain
+      - rust-toolchain.toml
+      - clippy.toml
+      - .clippy.toml
+      - rustfmt.toml
+      - .rustfmt.toml
+      - deny.toml
+      - .cargo/**
+      - core/**
+      - ffi/**
+    run: >-
+      cargo fmt --all --check &&
+      cargo clippy --locked --workspace --all-targets -- -D warnings &&
+      cargo test --locked --workspace
+  repo:
+    paths: [scripts/**, impact-map.yml]
+    run: >-
+      shellcheck scripts/affected scripts/test-affected &&
+      scripts/test-affected &&
+      npm ci --prefix scripts &&
+      npm test --prefix scripts &&
+      scripts/impact-check
+
 features:
   - id: F00-repo
     description: Repository-wide files, GitHub settings and templates
@@ -48,9 +88,14 @@ features:
       - "scripts/impact-check"
 
   - id: F12-core
-    description: Rust core (placeholder until M2)
+    description: Rust core (placeholder until M2) and the Rust workspace settings
     paths:
       - "core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "clippy.toml"
+      - "deny.toml"
 
   - id: F13-ffi
     description: UniFFI facade over the core (placeholder until M3)

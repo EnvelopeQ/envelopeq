@@ -9,7 +9,15 @@ export const MAP_VERSION = 1;
 export const ID_PATTERN = /^F\d{2}-[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const FEATURE_KEYS = new Set(["id", "description", "paths", "depends_on", "tests"]);
-const TOP_KEYS = new Set(["version", "features"]);
+const TOP_KEYS = new Set(["version", "features", "always", "jobs"]);
+const JOB_KEYS = new Set(["paths", "run"]);
+
+/** CI job names, as scripts/affected and .github/workflows/ci.yml use them. */
+export const JOB_PATTERN = /^[a-z0-9-]+$/;
+
+// CI globs are matched by bash in scripts/affected, where `*` also matches `/`. Only a literal
+// path, optionally ending in `/**`, means the same in bash and in matchesGlob.
+const CI_GLOB_PATTERN = /^[^*?[\]{}\\]+(\/\*\*)?$/;
 
 /**
  * Turns a glob into an anchored RegExp over `/`-separated repo-relative paths.
@@ -99,17 +107,7 @@ export function validateMap(map) {
     if (!isStringList(f.paths) || f.paths.length === 0) {
       errors.push(`${name}: paths must be a non-empty list of globs`);
     } else {
-      for (const glob of f.paths) {
-        const segments = glob.split("/");
-        if (glob.startsWith("/") || segments.includes("..")) {
-          errors.push(`${name}: path ${glob} must be relative to the repo root`);
-        } else if (segments.includes(".")) {
-          errors.push(`${name}: path ${glob} must be written without ./ segments`);
-        }
-        if (segments.some((seg) => seg.includes("**") && seg !== "**")) {
-          errors.push(`${name}: path ${glob}: ** must be a whole path segment (use * inside a segment)`);
-        }
-      }
+      for (const glob of f.paths) errors.push(...pathErrors(name, glob));
     }
     if (f.depends_on !== undefined && !isStringList(f.depends_on)) {
       errors.push(`${name}: depends_on must be a list of feature ids`);
@@ -118,6 +116,8 @@ export function validateMap(map) {
       errors.push(`${name}: tests must be a list of commands`);
     }
   });
+
+  errors.push(...validateCiJobs(map));
 
   const deps = new Map();
   for (const f of map.features) {
@@ -131,6 +131,61 @@ export function validateMap(map) {
     deps.set(f.id, known);
   }
   errors.push(...findCycles(deps));
+  return errors;
+}
+
+// Errors for one glob, shared by features and CI jobs.
+function pathErrors(name, glob) {
+  const errors = [];
+  const segments = glob.split("/");
+  if (glob.startsWith("/") || segments.includes("..")) {
+    errors.push(`${name}: path ${glob} must be relative to the repo root`);
+  } else if (segments.includes(".")) {
+    errors.push(`${name}: path ${glob} must be written without ./ segments`);
+  }
+  if (segments.some((seg) => seg.includes("**") && seg !== "**")) {
+    errors.push(`${name}: path ${glob}: ** must be a whole path segment (use * inside a segment)`);
+  }
+  return errors;
+}
+
+// Like pathErrors, plus the literal-or-<dir>/** rule (see CI_GLOB_PATTERN).
+function ciPathErrors(name, glob) {
+  const errors = pathErrors(name, glob);
+  if (errors.length === 0 && !CI_GLOB_PATTERN.test(glob)) {
+    errors.push(`${name}: path ${glob} must be a literal path or end in /** (scripts/affected matches it in bash)`);
+  }
+  return errors;
+}
+
+// `always` and `jobs` choose CI jobs (scripts/affected). They are optional for impact-check.
+function validateCiJobs(map) {
+  const errors = [];
+  if (map.always !== undefined) {
+    if (!isStringList(map.always) || map.always.length === 0) {
+      errors.push("always must be a non-empty list of globs");
+    } else {
+      for (const glob of map.always) errors.push(...ciPathErrors("always", glob));
+    }
+  }
+  if (map.jobs === undefined) return errors;
+  if (!isPlainObject(map.jobs)) return [...errors, "jobs must be a mapping of job name to {paths, run}"];
+  for (const [name, j] of Object.entries(map.jobs)) {
+    if (!JOB_PATTERN.test(name)) errors.push(`invalid job name ${name} (expected lowercase letters, digits and -)`);
+    if (!isPlainObject(j)) {
+      errors.push(`job ${name} must be a mapping with paths and run`);
+      continue;
+    }
+    for (const key of Object.keys(j)) {
+      if (!JOB_KEYS.has(key)) errors.push(`job ${name}: unknown key ${key}`);
+    }
+    if (!isStringList(j.paths) || j.paths.length === 0) {
+      errors.push(`job ${name}: paths must be a non-empty list of globs`);
+    } else {
+      for (const glob of j.paths) errors.push(...ciPathErrors(`job ${name}`, glob));
+    }
+    if (typeof j.run !== "string" || j.run.trim() === "") errors.push(`job ${name}: run must be a command`);
+  }
   return errors;
 }
 
