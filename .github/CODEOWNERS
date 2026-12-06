@@ -1,6 +1,11 @@
 # Both maintainers own everything. A PR author cannot approve their own PR, so with
-# two maintainers every change, including spec/, test-vectors/, core crypto and the
-# release workflow, is reviewed by the other one.
+# two maintainers every change is reviewed by the other one.
 # shortcut: CODEOWNERS cannot require two specific approvers; for outside PRs that
-# touch spec/ or test-vectors/ both maintainers approve by agreement. Revisit if the team grows.
+# touch the paths below both maintainers approve by agreement. Revisit if the team grows.
 * @pericdusan @mili286
+
+# Changes here break every language at once: both maintainers approve.
+/spec/ @pericdusan @mili286
+/test-vectors/ @pericdusan @mili286
+/core/src/crypto* @pericdusan @mili286
+/.github/workflows/release* @pericdusan @mili286

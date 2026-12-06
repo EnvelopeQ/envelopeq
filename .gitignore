@@ -13,13 +13,20 @@ node_modules/
 .gradle/
 local.properties
 .dart_tool/
-bin/
-obj/
+# .NET only: a bare bin/ would also hide Dart and npm CLI entrypoints
+**/dotnet*/**/bin/
+**/dotnet*/**/obj/
 .build/
 DerivedData/
 *.xcuserstate
 
-# Local env (never committed)
+# Local env and key material (never committed). Committed test fixtures need an explicit `!` exception.
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore

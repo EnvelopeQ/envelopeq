@@ -10,7 +10,7 @@ body:
     id: package
     attributes:
       label: Package
-      options: [core, kotlin, swift, dart, node, dotnet, java, go, web, testbed, docs, other]
+      options: [core, ffi, spec, kotlin, swift, dart, node, dotnet, java, go, web, testbed, docs, other]
     validations:
       required: true
   - type: input
