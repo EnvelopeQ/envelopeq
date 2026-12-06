@@ -9,6 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 fails=0
 
 git -C "$tmp" init -q
+git -C "$tmp" config core.autocrlf false
 git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m base
 base="$(git -C "$tmp" rev-parse HEAD)"
 cp "$map" "$tmp/impact-map.yml"
