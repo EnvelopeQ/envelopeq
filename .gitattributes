@@ -1,0 +1,16 @@
+# LF everywhere so shell scripts and vectors are byte-identical on Windows, macOS and Linux.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+# Byte-exact fixtures and binaries: never normalise, even if they look like text.
+*.bin binary
+*.der binary
+*.cbor binary
+*.png binary
+*.jpg binary
+*.jar binary
+*.aar binary
+*.so binary
+*.dylib binary
+*.dll binary
+*.wasm binary

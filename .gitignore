@@ -1,0 +1,36 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Build outputs
+target/
+build/
+dist/
+node_modules/
+.gradle/
+local.properties
+.dart_tool/
+# .NET (standard patterns). Not a bare bin/: that would hide Dart and npm CLI entrypoints.
+[Oo]bj/
+**/[Bb]in/[Dd]ebug/
+**/[Bb]in/[Rr]elease/
+.build/
+DerivedData/
+xcuserdata/
+
+# Local env and key material (never committed). Committed test fixtures need an explicit `!` exception.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+# Test vectors carry synthetic keys and must stay tracked.
+!test-vectors/**/*.pem
+!test-vectors/**/*.key
