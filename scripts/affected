@@ -52,6 +52,7 @@ any() {
   return 1
 }
 
+jobs=() files=() always=() globs=() # filled by lines(); declared for shellcheck
 lines jobs yq -e '.jobs | keys | .[]' "$map"
 for j in "${jobs[@]}"; do
   [[ $j =~ ^[a-z0-9-]+$ ]] || die "bad job name in $map: $j"
