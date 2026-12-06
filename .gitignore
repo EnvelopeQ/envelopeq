@@ -1,0 +1,25 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Build outputs
+target/
+build/
+dist/
+node_modules/
+.gradle/
+local.properties
+.dart_tool/
+bin/
+obj/
+.build/
+DerivedData/
+*.xcuserstate
+
+# Local env (never committed)
+.env
+.env.*
+!.env.example

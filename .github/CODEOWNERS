@@ -1,0 +1,6 @@
+# Both maintainers own everything. A PR author cannot approve their own PR, so with
+# two maintainers every change, including spec/, test-vectors/, core crypto and the
+# release workflow, is reviewed by the other one.
+# shortcut: CODEOWNERS cannot require two specific approvers; for outside PRs that
+# touch spec/ or test-vectors/ both maintainers approve by agreement. Revisit if the team grows.
+* @pericdusan @mili286

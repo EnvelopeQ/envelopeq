@@ -1,0 +1,40 @@
+name: Bug report
+description: Something does not work as documented. For security issues use private reporting instead.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste keys, plaintext bodies or whole envelopes. Error codes and redacted logs are enough.
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options: [core, kotlin, swift, dart, node, dotnet, java, go, web, testbed, docs, other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.1.0-alpha.1
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: Android 15 / Node 22 / iOS 18 ...
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behaviour
+      description: Include the error code (e.g. E203) if there is one.
+    validations:
+      required: true
