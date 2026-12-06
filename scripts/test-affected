@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Tests for scripts/affected against the real impact-map.yml, in a throwaway git repo.
+set -euo pipefail
+
+affected="$(cd "$(dirname "$0")" && pwd)/affected"
+map="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)/impact-map.yml"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+
+git -C "$tmp" init -q
+git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m base
+base="$(git -C "$tmp" rev-parse HEAD)"
+cp "$map" "$tmp/impact-map.yml"
+git -C "$tmp" add impact-map.yml
+git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m map
+
+# check <name> <expected output> <affected args...>
+check() {
+  local name="$1" want="$2"; shift 2
+  local got
+  got="$(cd "$tmp" && "$affected" "$@" 2>&1)" || got="exit:$? $got"
+  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else
+    echo "FAIL $name: want [$want] got [$got]"; fails=$((fails + 1)); fi
+}
+touch_file() { mkdir -p "$tmp/$(dirname "$1")"; echo x > "$tmp/$1"; }
+reset() { git -C "$tmp" clean -qfdx; }
+
+map_commit="$(git -C "$tmp" rev-parse HEAD)"
+
+check "no changes" "" --base "$map_commit"
+check "no changes json" "[]" --base "$map_commit" --json
+
+touch_file README.md
+check "docs only" "" --base "$map_commit"
+reset
+
+touch_file core/src/lib.rs
+check "core file" "rust" --base "$map_commit"
+check "core file json" '["rust"]' --base "$map_commit" --json
+reset
+
+touch_file .github/workflows/ci.yml
+check "workflow selects all" $'rust\nrepo' --base "$map_commit"
+reset
+
+touch_file scripts/x
+check "script selects all" $'rust\nrepo' --base "$map_commit"
+reset
+
+check "map change selects all" $'rust\nrepo' --base "$base"
+check "--all" $'rust\nrepo' --all
+check "unknown job" "exit:2 affected: unknown job: nope" --run nope
+check "bad option" "exit:2 affected: unknown option: --bogus" --bogus
+
+if ((fails)); then echo "$fails failed"; exit 1; fi
+echo "all passed"
