@@ -1,0 +1,251 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { globToRegExp, matchesGlob, parseMap, validateMap, checkCoverage, checkMap } from "../lib/impact-map.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cli = join(here, "..", "impact-check");
+const repoRoot = join(here, "..", "..");
+
+const feature = (id, paths, extra = {}) => ({ id, description: `${id} description`, paths, ...extra });
+const map = (...features) => ({ version: 1, features });
+
+// --- glob semantics -------------------------------------------------------
+
+test("** matches nested paths, including dotfiles", () => {
+  assert.ok(matchesGlob("docs/adr/README.md", "docs/**"));
+  assert.ok(matchesGlob("docs/.keep", "docs/**"));
+  assert.ok(matchesGlob(".github/ISSUE_TEMPLATE/bug.yml", ".github/**"));
+  assert.ok(!matchesGlob("docsx/a.md", "docs/**"));
+  assert.ok(!matchesGlob("docs", "docs/**"));
+});
+
+test("* stays inside one path segment", () => {
+  assert.ok(matchesGlob("core/README.md", "core/*"));
+  assert.ok(!matchesGlob("core/src/lib.rs", "core/*"));
+  assert.ok(matchesGlob(".gitignore", "*"));
+  assert.ok(matchesGlob("bindings/README.md", "bindings/*.md"));
+});
+
+test("leading **/ also matches at the root", () => {
+  assert.ok(matchesGlob("README.md", "**/README.md"));
+  assert.ok(matchesGlob("a/b/README.md", "**/README.md"));
+  assert.ok(!matchesGlob("a/xREADME.md", "**/README.md"));
+});
+
+test("exact paths match only themselves; regex characters are literal", () => {
+  assert.ok(matchesGlob("README.md", "README.md"));
+  assert.ok(!matchesGlob("x/README.md", "README.md"));
+  assert.ok(!matchesGlob("READMExmd", "README.md"));
+  assert.ok(matchesGlob("a+b(c).txt", "a+b(c).txt"));
+  assert.ok(matchesGlob("a/b.c", "a/?.c"));
+  assert.ok(!matchesGlob("a/bb.c", "a/?.c"));
+});
+
+test("globToRegExp anchors the whole path", () => {
+  assert.ok(!globToRegExp("core/**").test("x/core/a"));
+});
+
+// --- schema validation ----------------------------------------------------
+
+test("a valid map has no errors", () => {
+  const m = map(feature("F12-core", ["core/**"]), feature("F13-ffi", ["ffi/**"], { depends_on: ["F12-core"] }));
+  assert.deepEqual(validateMap(m), []);
+});
+
+test("missing or wrong version is an error", () => {
+  assert.match(validateMap({ features: [feature("F00-repo", ["*"])] }).join("\n"), /version/);
+  assert.match(validateMap({ version: 2, features: [feature("F00-repo", ["*"])] }).join("\n"), /version/);
+});
+
+test("features must be a non-empty list", () => {
+  assert.match(validateMap({ version: 1 }).join("\n"), /features/);
+  assert.match(validateMap({ version: 1, features: [] }).join("\n"), /features/);
+  assert.match(validateMap(null).join("\n"), /mapping/);
+});
+
+test("duplicate ids are an error", () => {
+  const errors = validateMap(map(feature("F00-repo", ["a"]), feature("F00-repo", ["b"])));
+  assert.match(errors.join("\n"), /duplicate id F00-repo/);
+});
+
+test("ids must match F<nn>-<slug>", () => {
+  for (const bad of ["core", "F1-core", "F12_core", "F12-Core", "F123-core", "F12-"]) {
+    assert.match(validateMap(map(feature(bad, ["a"]))).join("\n"), /invalid id/, bad);
+  }
+});
+
+test("description is required", () => {
+  assert.match(validateMap(map({ id: "F00-repo", paths: ["a"] })).join("\n"), /description/);
+});
+
+test("paths must be a non-empty list of strings", () => {
+  assert.match(validateMap(map(feature("F00-repo", []))).join("\n"), /paths/);
+  assert.match(validateMap(map({ id: "F00-repo", description: "d" })).join("\n"), /paths/);
+  assert.match(validateMap(map(feature("F00-repo", [""]))).join("\n"), /paths/);
+  assert.match(validateMap(map(feature("F00-repo", [42]))).join("\n"), /paths/);
+});
+
+test("paths are relative to the repo root", () => {
+  assert.match(validateMap(map(feature("F00-repo", ["/core/**"]))).join("\n"), /relative/);
+  assert.match(validateMap(map(feature("F00-repo", ["../x"]))).join("\n"), /relative/);
+});
+
+test("unknown keys are an error", () => {
+  assert.match(validateMap(map(feature("F00-repo", ["a"], { dependson: [] }))).join("\n"), /unknown key dependson/);
+});
+
+test("tests must be a list of strings when present", () => {
+  assert.match(validateMap(map(feature("F00-repo", ["a"], { tests: "npm test" }))).join("\n"), /tests/);
+  assert.deepEqual(validateMap(map(feature("F00-repo", ["a"], { tests: ["npm test"] }))), []);
+});
+
+test("depends_on must name existing features", () => {
+  const errors = validateMap(map(feature("F13-ffi", ["ffi/**"], { depends_on: ["F12-core"] })));
+  assert.match(errors.join("\n"), /F13-ffi depends on unknown feature F12-core/);
+});
+
+test("a feature cannot depend on itself", () => {
+  const errors = validateMap(map(feature("F12-core", ["core/**"], { depends_on: ["F12-core"] })));
+  assert.match(errors.join("\n"), /F12-core depends on itself/);
+});
+
+test("dependency cycles are an error", () => {
+  const errors = validateMap(
+    map(
+      feature("F10-a", ["a"], { depends_on: ["F11-b"] }),
+      feature("F11-b", ["b"], { depends_on: ["F12-c"] }),
+      feature("F12-c", ["c"], { depends_on: ["F10-a"] }),
+    ),
+  );
+  assert.match(errors.join("\n"), /cycle: F10-a -> F11-b -> F12-c -> F10-a/);
+});
+
+// --- coverage ---------------------------------------------------------------
+
+test("every file covered and every glob used: no findings", () => {
+  const m = map(feature("F00-repo", ["README.md"]), feature("F12-core", ["core/**"]));
+  assert.deepEqual(checkCoverage(m, ["README.md", "core/README.md", "core/src/lib.rs"]), {
+    uncovered: [],
+    unusedGlobs: [],
+  });
+});
+
+test("a file outside every feature is reported", () => {
+  const m = map(feature("F12-core", ["core/**"]));
+  assert.deepEqual(checkCoverage(m, ["core/README.md", "new/file.rs"]).uncovered, ["new/file.rs"]);
+});
+
+test("a glob that matches no file is reported", () => {
+  const m = map(feature("F12-core", ["core/**", "kore/**"]));
+  assert.deepEqual(checkCoverage(m, ["core/README.md"]).unusedGlobs, [{ id: "F12-core", glob: "kore/**" }]);
+});
+
+test("a file may belong to more than one feature", () => {
+  const m = map(feature("F00-repo", ["**/README.md"]), feature("F12-core", ["core/**"]));
+  assert.deepEqual(checkCoverage(m, ["README.md", "core/README.md"]).uncovered, []);
+});
+
+test("checkMap combines parse, schema and coverage findings", () => {
+  const yaml = "version: 1\nfeatures:\n  - id: F12-core\n    description: Core\n    paths: [core/**]\n";
+  assert.deepEqual(checkMap(yaml, ["core/a.rs"]), []);
+  const errors = checkMap(yaml, ["core/a.rs", "stray.txt"]);
+  assert.deepEqual(errors, ["stray.txt is not covered by any feature"]);
+});
+
+test("checkMap reports invalid YAML without throwing", () => {
+  assert.match(checkMap("version: [1\n", []).join("\n"), /impact-map.yml is not valid YAML/);
+});
+
+test("parseMap rejects duplicate keys", () => {
+  assert.throws(() => parseMap("version: 1\nversion: 1\nfeatures: []\n"));
+});
+
+// --- CLI --------------------------------------------------------------------
+
+function tempRepo(files) {
+  const dir = mkdtempSync(join(tmpdir(), "impact-check-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  return dir;
+}
+
+function runCli(cwd, args = []) {
+  return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+}
+
+const cliMap = [
+  "version: 1",
+  "features:",
+  "  - id: F02-tooling",
+  "    description: Tooling",
+  "    paths: [impact-map.yml]",
+  "  - id: F12-core",
+  "    description: Core",
+  "    paths: ['core/**']",
+  "",
+].join("\n");
+
+test("CLI exits 0 when the map covers the repo", (t) => {
+  const dir = tempRepo({ "impact-map.yml": cliMap, "core/README.md": "x", "core/.gitkeep": "" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = runCli(dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /impact-check: OK/);
+});
+
+test("CLI exits 1 and lists every uncovered file", (t) => {
+  const dir = tempRepo({ "impact-map.yml": cliMap, "core/README.md": "x", "stray.txt": "x", "new/a.rs": "x" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = runCli(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /new\/a\.rs is not covered by any feature/);
+  assert.match(r.stderr, /stray\.txt is not covered by any feature/);
+});
+
+test("CLI checks staged files that are not committed yet", (t) => {
+  const dir = tempRepo({ "impact-map.yml": cliMap, "core/README.md": "x" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "staged.txt"), "x");
+  execFileSync("git", ["add", "staged.txt"], { cwd: dir });
+  const r = runCli(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /staged\.txt is not covered/);
+});
+
+test("CLI accepts --root and works from a subdirectory", (t) => {
+  const dir = tempRepo({ "impact-map.yml": cliMap, "core/README.md": "x" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(runCli(join(dir, "core")).status, 0);
+  assert.equal(runCli(tmpdir(), ["--root", dir]).status, 0);
+});
+
+test("CLI exits 2 when the map file is missing", (t) => {
+  const dir = tempRepo({ "core/README.md": "x" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = runCli(dir);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /impact-map\.yml/);
+});
+
+test("CLI exits 2 on an unknown argument", () => {
+  const r = runCli(repoRoot, ["--bogus"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage/i);
+});
+
+// --- self-check ---------------------------------------------------------------
+
+test("the real impact-map.yml covers this repository", () => {
+  const r = runCli(repoRoot);
+  assert.equal(r.status, 0, r.stderr);
+});

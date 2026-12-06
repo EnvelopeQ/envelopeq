@@ -1,27 +1,67 @@
-# Which CI jobs a change affects. Read by scripts/affected, locally and in CI.
-# Initial version (T0.3): CI jobs only. T0.4 adds features, depends_on, tests and
-# scripts/impact-check.
+# Impact map: which feature owns which files, and what each feature builds on.
 #
-# Globs are matched against repo-relative paths; `*` also matches `/`.
-# A file matching `always` selects every job.
-always: [.github/workflows/**, scripts/**, impact-map.yml]
-
-jobs:
-  rust:
+# Used by scripts/impact-check (CI: every tracked file must be covered), scripts/affected
+# (which tests to run) and the review (direct and transitive impact of a change).
+#
+# Schema (version 1), one entry per feature:
+#   id:          F<nn>-<slug>, unique. Ranges:
+#                  F0x repo, docs, tooling     F1x spec, vectors, core, ffi
+#                  F2x Kotlin   F3x Swift   F4x Dart   F5x Node   F6x .NET
+#                  F7x Java     F8x Go      F9x web, examples, testbed
+#   description: one line
+#   paths:       globs relative to the repo root; `**` spans directories (dotfiles included),
+#                `*` stays inside one directory. Every glob must match at least one tracked file.
+#   depends_on:  optional; ids this feature builds on. A change here impacts every feature
+#                that depends on it, directly or transitively. No cycles.
+#   tests:       optional; commands that test this feature.
+#
+# A file may belong to more than one feature. Add a feature or a path in the same PR that
+# adds the files; list only paths that exist.
+version: 1
+features:
+  - id: F00-repo
+    description: Repository-wide files, GitHub settings and templates
     paths:
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain*
-      - "*clippy.toml"
-      - "*rustfmt.toml"
-      - deny.toml
-      - .cargo/**
-      - core/**
-      - ffi/**
-    run: >-
-      cargo fmt --all --check &&
-      cargo clippy --locked --workspace --all-targets -- -D warnings &&
-      cargo test --locked --workspace
-  repo:
-    paths: [scripts/**]
-    run: shellcheck scripts/* && scripts/test-affected
+      - ".github/**"
+      - ".gitignore"
+      - ".gitattributes"
+      - "LICENSE"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+
+  - id: F01-docs
+    description: Conventions, security checklist, ADRs and layer overviews
+    paths:
+      - "docs/**"
+      - "bindings/README.md"
+
+  - id: F02-tooling
+    description: Repository scripts and this impact map
+    paths:
+      - "scripts/**"
+      - "impact-map.yml"
+    tests:
+      - "npm ci --prefix scripts && npm test --prefix scripts"
+      - "scripts/impact-check"
+
+  - id: F12-core
+    description: Rust core (placeholder until M2)
+    paths:
+      - "core/**"
+
+  - id: F13-ffi
+    description: UniFFI facade over the core (placeholder until M3)
+    paths:
+      - "ffi/**"
+    depends_on: [F12-core]
+
+  - id: F95-examples
+    description: Usage examples (placeholder)
+    paths:
+      - "examples/**"
+
+  - id: F96-testbed
+    description: End-to-end testbed (placeholder)
+    paths:
+      - "testbed/**"

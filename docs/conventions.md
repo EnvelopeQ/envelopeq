@@ -69,4 +69,6 @@ in `docs/adr/`.
 - The PR description follows the template: what and why, features touched in
   `impact-map.yml`, how it was tested, what was not verified, new dependencies.
 - Aim for at most ~400 changed lines, excluding generated code. Split larger work.
+- Every tracked file belongs to at least one feature in `impact-map.yml`. A PR that adds
+  files or features updates the map; `scripts/impact-check` verifies it and CI fails otherwise.
 - Commits on `main` are signed.

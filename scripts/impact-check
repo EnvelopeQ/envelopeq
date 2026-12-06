@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// Checks impact-map.yml against the files git tracks (index included, so staged files count).
+// Exit 0: OK. Exit 1: findings, all listed. Exit 2: usage or I/O error.
+// Usage: scripts/impact-check [--root <repo-dir>]
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { checkMap } from "./lib/impact-map.mjs";
+
+const USAGE = "usage: scripts/impact-check [--root <repo-dir>]";
+
+function fail(message) {
+  console.error(`impact-check: ${message}`);
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  let root;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--root" && argv[i + 1]) root = argv[++i];
+    else if (argv[i] === "-h" || argv[i] === "--help") {
+      console.log(USAGE);
+      process.exit(0);
+    } else fail(`unknown argument ${argv[i]}\n${USAGE}`);
+  }
+  return { root };
+}
+
+function git(cwd, args) {
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+const { root: rootArg } = parseArgs(process.argv.slice(2));
+
+let root;
+let files;
+try {
+  root = git(rootArg ?? process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
+  // Paths stay as git prints them (no quoting, `/`-separated) thanks to -z.
+  files = git(root, ["ls-files", "-z"]).split("\0").filter(Boolean);
+} catch {
+  fail("not inside a git repository (use --root)");
+}
+
+let text;
+try {
+  text = readFileSync(join(root, "impact-map.yml"), "utf8");
+} catch {
+  fail(`cannot read impact-map.yml at the repo root (${root})`);
+}
+
+const errors = checkMap(text, files);
+if (errors.length > 0) {
+  for (const e of errors) console.error(`impact-check: ${e}`);
+  console.error(`impact-check: ${errors.length} problem(s). Add the paths to a feature in impact-map.yml.`);
+  process.exit(1);
+}
+console.log(`impact-check: OK (${files.length} files covered)`);
