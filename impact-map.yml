@@ -1,0 +1,27 @@
+# Which CI jobs a change affects. Read by scripts/affected, locally and in CI.
+# Initial version (T0.3): CI jobs only. T0.4 adds features, depends_on, tests and
+# scripts/impact-check.
+#
+# Globs are matched against repo-relative paths; `*` also matches `/`.
+# A file matching `always` selects every job.
+always: [.github/workflows/**, scripts/**, impact-map.yml]
+
+jobs:
+  rust:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain*
+      - "*clippy.toml"
+      - "*rustfmt.toml"
+      - deny.toml
+      - .cargo/**
+      - core/**
+      - ffi/**
+    run: >-
+      cargo fmt --all --check &&
+      cargo clippy --locked --workspace --all-targets -- -D warnings &&
+      cargo test --locked --workspace
+  repo:
+    paths: [scripts/**]
+    run: shellcheck scripts/* && scripts/test-affected

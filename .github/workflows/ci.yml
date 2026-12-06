@@ -1,0 +1,86 @@
+# PR checks. `changes` asks scripts/affected which jobs a change touches; the others are
+# skipped when not affected. `ci-ok` is the only required status check on `main`: a new
+# job needs no ruleset change, but it must be added to `ci-ok.needs` and to impact-map.yml
+# (`changes` fails if a map job has no job here).
+# Never call `scripts/affected --run` from a job with secrets: the map comes from the PR.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1" # weekly: new RustSec advisories against an unchanged Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.affected.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: affected
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            jobs=$(scripts/affected --json --base "origin/$BASE_REF")
+          else
+            jobs=$(scripts/affected --json --all)
+          fi
+          for j in $(scripts/affected --all); do
+            yq -e ".jobs.$j" .github/workflows/ci.yml >/dev/null || { echo "no CI job for map job $j"; exit 1; }
+          done
+          echo "affected: $jobs"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+  rust:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install # version and components from rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/affected --run rust
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  repo:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'repo')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/affected --run repo
+
+  ci-ok:
+    if: always()
+    needs: [changes, rust, repo]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success | skipped) ;; *) exit 1 ;; esac
+          done

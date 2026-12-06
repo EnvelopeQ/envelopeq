@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Lists the CI jobs a change affects, using the path globs in impact-map.yml.
+#
+# Usage: scripts/affected [--base <ref>] [--json] [--all] [--run [job...]]
+#   (default)    changed files = diff from merge-base(<base>, HEAD) to the working tree,
+#                plus untracked files. <base> defaults to origin/main.
+#   --json       print a JSON array (for GitHub Actions outputs) instead of one job per line
+#   --all        select every job
+#   --run        run the selected jobs' `run` commands; with job names, run only those
+#
+# A file matching `always:` selects every job. Needs bash 4.4+, git and mikefarah yq v4.
+set -euo pipefail
+
+die() { echo "affected: $*" >&2; exit 2; }
+((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) ||
+  die "needs bash 4.4+ (macOS: brew install bash)"
+
+base=origin/main json=0 all=0 run=0 named=()
+while (($#)); do
+  case "$1" in
+    --base) [[ $# -ge 2 ]] || die "--base needs a ref"; base="$2"; shift 2 ;;
+    --json) json=1; shift ;;
+    --all) all=1; shift ;;
+    --run) run=1; shift; while (($#)) && [[ $1 != -* ]]; do named+=("$1"); shift; done ;;
+    -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+
+command -v yq >/dev/null || die "needs yq: https://github.com/mikefarah/yq"
+root="$(git rev-parse --show-toplevel)"
+map="$root/impact-map.yml"
+
+# lines <array> <command...>: store the command's output lines in <array>. Fails closed:
+# a failing command (broken map, missing key with yq -e, bad git ref) stops the script,
+# so CI never sees an empty job list by mistake.
+lines() {
+  local -n _arr="$1"
+  local out
+  shift
+  out="$("$@")" || die "failed: $*"
+  _arr=()
+  [[ -z $out ]] || mapfile -t _arr <<<"$out"
+}
+
+# any <file> <glob...>: true if the file matches a glob. `*` also matches `/`, so `core/**` works.
+any() {
+  local f="$1" p
+  shift
+  # shellcheck disable=SC2053 # the right side is a glob on purpose
+  for p in "$@"; do [[ $f == $p ]] && return 0; done
+  return 1
+}
+
+jobs=() files=() always=() globs=() # filled by lines(); declared for shellcheck
+lines jobs yq -e '.jobs | keys | .[]' "$map"
+for j in "${jobs[@]}"; do
+  [[ $j =~ ^[a-z0-9-]+$ ]] || die "bad job name in $map: $j"
+  yq -e ".jobs.$j.run" "$map" >/dev/null || die "job $j has no run"
+done
+
+selected=()
+if ((${#named[@]})); then
+  for j in "${named[@]}"; do [[ " ${jobs[*]} " == *" $j "* ]] || die "unknown job: $j"; done
+  selected=("${named[@]}")
+elif ((all)); then
+  selected=("${jobs[@]}")
+else
+  merge_base="$(git -C "$root" merge-base "$base" HEAD)" || die "no merge base with $base"
+  # --no-renames: a move out of core/ must still count as a core/ change.
+  # quotePath=false: keep non-ASCII paths unescaped so globs match them.
+  # shortcut: a path containing a newline is split in two; switch to -z if that ever matters.
+  changed() {
+    git -C "$root" -c core.quotePath=false diff --name-only --no-renames "$merge_base" &&
+      git -C "$root" -c core.quotePath=false ls-files --others --exclude-standard
+  }
+  lines files changed
+  lines always yq -e '.always[]' "$map"
+  hit_all=0
+  for f in "${files[@]}"; do any "$f" "${always[@]}" && hit_all=1 && break; done
+  for j in "${jobs[@]}"; do
+    lines globs yq -e ".jobs.$j.paths[]" "$map"
+    if ((hit_all)); then selected+=("$j") && continue; fi
+    for f in "${files[@]}"; do any "$f" "${globs[@]}" && selected+=("$j") && break; done
+  done
+fi
+
+if ((run)); then
+  failed=()
+  for j in "${selected[@]}"; do
+    cmd="$(yq -e ".jobs.$j.run" "$map")" || die "job $j has no run"
+    echo "== $j: $cmd" >&2
+    (cd "$root" && bash -c "$cmd") || failed+=("$j")
+  done
+  ((${#failed[@]} == 0)) || { echo "affected: failed: ${failed[*]}" >&2; exit 1; }
+elif ((json)); then
+  sep=
+  printf '['
+  for j in "${selected[@]}"; do printf '%s"%s"' "$sep" "$j" && sep=,; done
+  echo ']'
+elif ((${#selected[@]})); then
+  printf '%s\n' "${selected[@]}"
+fi
