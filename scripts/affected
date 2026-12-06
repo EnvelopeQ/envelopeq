@@ -12,6 +12,8 @@
 set -euo pipefail
 
 die() { echo "affected: $*" >&2; exit 2; }
+((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) ||
+  die "needs bash 4.4+ (macOS: brew install bash)"
 
 base=origin/main json=0 all=0 run=0 named=()
 while (($#)); do
@@ -20,7 +22,7 @@ while (($#)); do
     --json) json=1; shift ;;
     --all) all=1; shift ;;
     --run) run=1; shift; while (($#)) && [[ $1 != -* ]]; do named+=("$1"); shift; done ;;
-    -h | --help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -28,7 +30,18 @@ done
 command -v yq >/dev/null || die "needs yq: https://github.com/mikefarah/yq"
 root="$(git rev-parse --show-toplevel)"
 map="$root/impact-map.yml"
-mapfile -t jobs < <(yq '.jobs | keys | .[]' "$map")
+
+# lines <array> <command...>: store the command's output lines in <array>. Fails closed:
+# a failing command (broken map, missing key with yq -e, bad git ref) stops the script,
+# so CI never sees an empty job list by mistake.
+lines() {
+  local -n _arr="$1"
+  local out
+  shift
+  out="$("$@")" || die "failed: $*"
+  _arr=()
+  [[ -z $out ]] || mapfile -t _arr <<<"$out"
+}
 
 # any <file> <glob...>: true if the file matches a glob. `*` also matches `/`, so `core/**` works.
 any() {
@@ -39,23 +52,33 @@ any() {
   return 1
 }
 
+lines jobs yq -e '.jobs | keys | .[]' "$map"
+for j in "${jobs[@]}"; do
+  [[ $j =~ ^[a-z0-9-]+$ ]] || die "bad job name in $map: $j"
+  yq -e ".jobs.$j.run" "$map" >/dev/null || die "job $j has no run"
+done
+
 selected=()
 if ((${#named[@]})); then
-  for j in "${named[@]}"; do any "$j" "${jobs[@]}" || die "unknown job: $j"; done
+  for j in "${named[@]}"; do [[ " ${jobs[*]} " == *" $j "* ]] || die "unknown job: $j"; done
   selected=("${named[@]}")
 elif ((all)); then
   selected=("${jobs[@]}")
 else
   merge_base="$(git -C "$root" merge-base "$base" HEAD)" || die "no merge base with $base"
-  mapfile -t files < <(
-    git -C "$root" diff --name-only "$merge_base"
-    git -C "$root" ls-files --others --exclude-standard
-  )
-  mapfile -t always < <(yq '.always // [] | .[]' "$map")
+  # --no-renames: a move out of core/ must still count as a core/ change.
+  # quotePath=false: keep non-ASCII paths unescaped so globs match them.
+  # shortcut: a path containing a newline is split in two; switch to -z if that ever matters.
+  changed() {
+    git -C "$root" -c core.quotePath=false diff --name-only --no-renames "$merge_base" &&
+      git -C "$root" -c core.quotePath=false ls-files --others --exclude-standard
+  }
+  lines files changed
+  lines always yq -e '.always[]' "$map"
   hit_all=0
   for f in "${files[@]}"; do any "$f" "${always[@]}" && hit_all=1 && break; done
   for j in "${jobs[@]}"; do
-    mapfile -t globs < <(yq ".jobs.\"$j\".paths // [] | .[]" "$map")
+    lines globs yq -e ".jobs.$j.paths[]" "$map"
     if ((hit_all)); then selected+=("$j") && continue; fi
     for f in "${files[@]}"; do any "$f" "${globs[@]}" && selected+=("$j") && break; done
   done
@@ -64,7 +87,7 @@ fi
 if ((run)); then
   failed=()
   for j in "${selected[@]}"; do
-    cmd="$(yq ".jobs.\"$j\".run" "$map")"
+    cmd="$(yq -e ".jobs.$j.run" "$map")" || die "job $j has no run"
     echo "== $j: $cmd" >&2
     (cd "$root" && bash -c "$cmd") || failed+=("$j")
   done

@@ -1,6 +1,8 @@
 # PR checks. `changes` asks scripts/affected which jobs a change touches; the others are
-# skipped when not affected. `ci-ok` is the only required status check on `main`, so
-# adding a job here needs no ruleset change.
+# skipped when not affected. `ci-ok` is the only required status check on `main`: a new
+# job needs no ruleset change, but it must be added to `ci-ok.needs` and to impact-map.yml
+# (`changes` fails if a map job has no job here).
+# Never call `scripts/affected --run` from a job with secrets: the map comes from the PR.
 name: CI
 
 on:
@@ -8,12 +10,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1" # weekly: new RustSec advisories against an unchanged Cargo.lock
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -36,6 +40,9 @@ jobs:
           else
             jobs=$(scripts/affected --json --all)
           fi
+          for j in $(scripts/affected --all); do
+            yq -e ".jobs.$j" .github/workflows/ci.yml >/dev/null || { echo "no CI job for map job $j"; exit 1; }
+          done
           echo "affected: $jobs"
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 

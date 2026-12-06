@@ -7,6 +7,10 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/envelopeq/envelopeq"
 
+# ffi/ (UniFFI) will need unsafe and must not inherit this; core/ also has #![forbid].
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

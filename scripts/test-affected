@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/affected against the real impact-map.yml, in a throwaway git repo.
+# Tests for scripts/affected in a throwaway git repo: routing against the real
+# impact-map.yml, then --run and error handling against small maps written here.
 set -euo pipefail
 
 affected="$(cd "$(dirname "$0")" && pwd)/affected"
@@ -8,27 +9,36 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
 
-git -C "$tmp" init -q
-git -C "$tmp" config core.autocrlf false
-git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m base
-base="$(git -C "$tmp" rev-parse HEAD)"
+g() { git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+g init -q
+g config core.autocrlf false
+g commit -q --allow-empty -m base
+base="$(g rev-parse HEAD)"
 cp "$map" "$tmp/impact-map.yml"
-git -C "$tmp" add impact-map.yml
-git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m map
+g add impact-map.yml
+g commit -q -m map
+map_commit="$(g rev-parse HEAD)"
 
 # check <name> <expected output> <affected args...>
 check() {
-  local name="$1" want="$2"; shift 2
-  local got
+  local name="$1" want="$2" got
+  shift 2
   got="$(cd "$tmp" && "$affected" "$@" 2>&1)" || got="exit:$? $got"
   if [[ "$got" == "$want" ]]; then echo "ok   $name"; else
     echo "FAIL $name: want [$want] got [$got]"; fails=$((fails + 1)); fi
 }
+# check_exit <name> <expected exit code> <affected args...>; output is not compared.
+check_exit() {
+  local name="$1" want="$2" got=0
+  shift 2
+  (cd "$tmp" && "$affected" "$@" >/dev/null 2>&1) || got=$?
+  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else
+    echo "FAIL $name: want exit $want got $got"; fails=$((fails + 1)); fi
+}
 touch_file() { mkdir -p "$tmp/$(dirname "$1")"; echo x > "$tmp/$1"; }
-reset() { git -C "$tmp" clean -qfdx; }
+reset() { g reset -q --hard "$map_commit"; g clean -qfdx; }
 
-map_commit="$(git -C "$tmp" rev-parse HEAD)"
-
+# Routing with the real map.
 check "no changes" "" --base "$map_commit"
 check "no changes json" "[]" --base "$map_commit" --json
 
@@ -39,6 +49,23 @@ reset
 touch_file core/src/lib.rs
 check "core file" "rust" --base "$map_commit"
 check "core file json" '["rust"]' --base "$map_commit" --json
+reset
+
+touch_file .cargo/config.toml
+check "cargo config" "rust" --base "$map_commit"
+reset
+
+touch_file "core/src/ž.rs"
+check "non-ASCII path" "rust" --base "$map_commit"
+reset
+
+touch_file core/src/foo.rs
+g add -A
+g commit -q -m foo
+mkdir -p "$tmp/docs"
+g mv core/src/foo.rs docs/foo.rs
+g commit -q -m move
+check "rename out of core" "rust" --base "$(g rev-parse HEAD~1)"
 reset
 
 touch_file .github/workflows/ci.yml
@@ -52,7 +79,27 @@ reset
 check "map change selects all" $'rust\nrepo' --base "$base"
 check "--all" $'rust\nrepo' --all
 check "unknown job" "exit:2 affected: unknown job: nope" --run nope
+check "glob as job name" "exit:2 affected: unknown job: *" --run "*"
 check "bad option" "exit:2 affected: unknown option: --bogus" --bogus
+check_exit "no merge base" 2 --base does-not-exist
+
+# --run and map errors, with small maps written over the real one.
+write_map() { printf '%s\n' "$@" > "$tmp/impact-map.yml"; }
+write_map 'always: [impact-map.yml]' 'jobs:' \
+  '  ok: {paths: [a/**], run: "true"}' '  bad: {paths: [b/**], run: "false"}'
+check_exit "--run passing job" 0 --run ok
+check_exit "--run failing job" 1 --run bad
+check_exit "--run one failing of two" 1 --run ok bad
+check_exit "--run affected jobs" 1 --run --base "$map_commit"
+
+write_map 'always: [impact-map.yml]' 'jobs:' '  rust:' '    paths: [**/*.rs]' '    run: "true"'
+check_exit "invalid YAML" 2 --all
+write_map 'always: [impact-map.yml]' 'job:' '  rust: {paths: [core/**], run: "true"}'
+check_exit "no jobs key" 2 --all
+write_map 'always: [impact-map.yml]' 'jobs:' '  rust: {path: [core/**], run: "true"}'
+check_exit "job without paths" 2 --base "$map_commit"
+write_map 'always: [impact-map.yml]' 'jobs:' '  rust: {paths: [core/**]}'
+check_exit "job without run" 2 --run rust
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo "all passed"
