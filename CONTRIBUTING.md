@@ -1,0 +1,29 @@
+# Contributing to EnvelopeQ
+
+Thanks for helping. EnvelopeQ is security software, so the process is strict.
+
+1. **Open or pick an issue** first, so we can agree on the approach before code.
+2. **Branch** from `main`: `feat/<issue>-short-description` (or `fix/`, `chore/`, `docs/`, `spec/`).
+3. **Test first.** New behaviour needs a test that would fail without it. Changes to the
+   core, FFI or a binding must pass the conformance vectors.
+4. **Commit** with [Conventional Commits](https://www.conventionalcommits.org/) and a scope,
+   e.g. `fix(node): reject oversized body`. Sign your commits.
+5. **Open a pull request** using the template. Keep it small (about 400 changed lines).
+6. **Review.** Every PR needs an approving review from a code owner and green CI.
+   We squash-merge; the PR title becomes the commit message.
+
+The specification (`spec/`) and test vectors (`test-vectors/`) are the source of truth.
+Changes there, in `core/src/crypto*` or in the release workflow break every language at
+once and need approval from both maintainers.
+
+Full rules: [docs/conventions.md](docs/conventions.md).
+
+## Security issues
+
+Do not open a public issue for a vulnerability. Report it privately through
+GitHub's "Report a vulnerability" button on the Security tab.
+
+## License
+
+By contributing you agree that your contributions are licensed under the
+[Apache License 2.0](LICENSE).
