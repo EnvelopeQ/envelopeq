@@ -70,5 +70,6 @@ in `docs/adr/`.
   `impact-map.yml`, how it was tested, what was not verified, new dependencies.
 - Aim for at most ~400 changed lines, excluding generated code. Split larger work.
 - Every tracked file belongs to at least one feature in `impact-map.yml`. A PR that adds
-  files or features updates the map; `scripts/impact-check` verifies it and CI fails otherwise.
+  files or features updates the map. Check it with `npm ci --prefix scripts` and
+  `scripts/impact-check`; CI runs the same check (from T0.3, #3).
 - Commits on `main` are signed.

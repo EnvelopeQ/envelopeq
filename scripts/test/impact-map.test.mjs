@@ -1,12 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { globToRegExp, matchesGlob, parseMap, validateMap, checkCoverage, checkMap } from "../lib/impact-map.mjs";
+import {
+  globToRegExp,
+  matchesGlob,
+  parseMap,
+  validateMap,
+  checkCoverage,
+  checkMap,
+  featuresForFile,
+} from "../lib/impact-map.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, "..", "impact-check");
@@ -45,6 +53,13 @@ test("exact paths match only themselves; regex characters are literal", () => {
   assert.ok(matchesGlob("a+b(c).txt", "a+b(c).txt"));
   assert.ok(matchesGlob("a/b.c", "a/?.c"));
   assert.ok(!matchesGlob("a/bb.c", "a/?.c"));
+});
+
+test("brackets and braces are literal characters, not classes or alternatives", () => {
+  assert.ok(matchesGlob("a[1].txt", "a[1].txt"));
+  assert.ok(!matchesGlob("a1.txt", "a[1].txt"));
+  assert.ok(matchesGlob("x{a,b}.md", "x{a,b}.md"));
+  assert.ok(!matchesGlob("xa.md", "x{a,b}.md"));
 });
 
 test("globToRegExp anchors the whole path", () => {
@@ -96,6 +111,19 @@ test("paths are relative to the repo root", () => {
   assert.match(validateMap(map(feature("F00-repo", ["../x"]))).join("\n"), /relative/);
 });
 
+test("paths use plain segments: no ./ and no ** inside a segment", () => {
+  assert.match(validateMap(map(feature("F00-repo", ["./README.md"]))).join("\n"), /without \.\//);
+  assert.match(validateMap(map(feature("F00-repo", ["docs/./a.md"]))).join("\n"), /without \.\//);
+  for (const bad of ["docs**", "core/**.rs", "a/**b", "a/b**/c"]) {
+    assert.match(validateMap(map(feature("F00-repo", [bad]))).join("\n"), /\*\* must be a whole path segment/, bad);
+  }
+  assert.deepEqual(validateMap(map(feature("F00-repo", ["**/README.md", "docs/**", "a/**/b"]))), []);
+});
+
+test("unknown top-level keys are an error", () => {
+  assert.match(validateMap({ version: 1, extra: 1, features: [feature("F00-repo", ["a"])] }).join("\n"), /unknown key extra/);
+});
+
 test("unknown keys are an error", () => {
   assert.match(validateMap(map(feature("F00-repo", ["a"], { dependson: [] }))).join("\n"), /unknown key dependson/);
 });
@@ -103,6 +131,11 @@ test("unknown keys are an error", () => {
 test("tests must be a list of strings when present", () => {
   assert.match(validateMap(map(feature("F00-repo", ["a"], { tests: "npm test" }))).join("\n"), /tests/);
   assert.deepEqual(validateMap(map(feature("F00-repo", ["a"], { tests: ["npm test"] }))), []);
+});
+
+test("depends_on must be a list when present", () => {
+  const errors = validateMap(map(feature("F12-core", ["core/**"]), feature("F13-ffi", ["ffi/**"], { depends_on: "F12-core" })));
+  assert.match(errors.join("\n"), /F13-ffi: depends_on must be a list/);
 });
 
 test("depends_on must name existing features", () => {
@@ -158,12 +191,24 @@ test("checkMap combines parse, schema and coverage findings", () => {
   assert.deepEqual(errors, ["stray.txt is not covered by any feature"]);
 });
 
+test("checkMap reports a glob that matches no tracked file", () => {
+  const yaml = "version: 1\nfeatures:\n  - id: F12-core\n    description: Core\n    paths: ['core/**', 'kore/**']\n";
+  assert.deepEqual(checkMap(yaml, ["core/a.rs"]), ["F12-core: path kore/** matches no tracked file"]);
+});
+
+test("featuresForFile returns every matching feature in map order", () => {
+  const m = map(feature("F00-repo", ["**/README.md"]), feature("F01-docs", ["docs/**"]), feature("F12-core", ["core/**"]));
+  assert.deepEqual(featuresForFile(m, "core/README.md"), ["F00-repo", "F12-core"]);
+  assert.deepEqual(featuresForFile(m, "docs/adr/README.md"), ["F00-repo", "F01-docs"]);
+  assert.deepEqual(featuresForFile(m, "stray.txt"), []);
+});
+
 test("checkMap reports invalid YAML without throwing", () => {
   assert.match(checkMap("version: [1\n", []).join("\n"), /impact-map.yml is not valid YAML/);
 });
 
 test("parseMap rejects duplicate keys", () => {
-  assert.throws(() => parseMap("version: 1\nversion: 1\nfeatures: []\n"));
+  assert.throws(() => parseMap("version: 1\nversion: 1\nfeatures: []\n"), /unique/i);
 });
 
 // --- CLI --------------------------------------------------------------------
@@ -229,12 +274,41 @@ test("CLI accepts --root and works from a subdirectory", (t) => {
   assert.equal(runCli(tmpdir(), ["--root", dir]).status, 0);
 });
 
+test("CLI exits 1 for a glob that matches no tracked file", (t) => {
+  const dir = tempRepo({ "impact-map.yml": cliMap.replace("['core/**']", "['core/**', 'kore/**']"), "core/README.md": "x" });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = runCli(dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /F12-core: path kore\/\*\* matches no tracked file/);
+});
+
 test("CLI exits 2 when the map file is missing", (t) => {
   const dir = tempRepo({ "core/README.md": "x" });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const r = runCli(dir);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /impact-map\.yml/);
+});
+
+test("CLI exits 2 when --root has no value", () => {
+  for (const args of [["--root"], ["--root", ""]]) {
+    const r = runCli(repoRoot, args);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--root needs a directory/);
+  }
+});
+
+test("CLI exits 2 with a hint when dependencies are not installed", (t) => {
+  // A copy of the scripts without node_modules: the yaml import fails.
+  const dir = mkdtempSync(join(tmpdir(), "impact-check-nodeps-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "lib"));
+  writeFileSync(join(dir, "impact-check"), readFileSync(cli));
+  writeFileSync(join(dir, "package.json"), readFileSync(join(here, "..", "package.json")));
+  writeFileSync(join(dir, "lib", "impact-map.mjs"), readFileSync(join(here, "..", "lib", "impact-map.mjs")));
+  const r = spawnSync(process.execPath, [join(dir, "impact-check"), "--root", repoRoot], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /npm ci --prefix scripts/);
 });
 
 test("CLI exits 2 on an unknown argument", () => {

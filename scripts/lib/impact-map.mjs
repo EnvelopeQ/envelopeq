@@ -14,6 +14,7 @@ const TOP_KEYS = new Set(["version", "features"]);
 /**
  * Turns a glob into an anchored RegExp over `/`-separated repo-relative paths.
  * `**` matches any number of segments (dotfiles included), `*` and `?` stay inside one segment.
+ * `[`, `]`, `{` and `}` are literal. validateMap only allows `**` as a whole segment.
  * Example: `globToRegExp("docs/**").test("docs/adr/README.md") === true`.
  */
 export function globToRegExp(glob) {
@@ -99,8 +100,14 @@ export function validateMap(map) {
       errors.push(`${name}: paths must be a non-empty list of globs`);
     } else {
       for (const glob of f.paths) {
-        if (glob.startsWith("/") || glob.split("/").includes("..")) {
+        const segments = glob.split("/");
+        if (glob.startsWith("/") || segments.includes("..")) {
           errors.push(`${name}: path ${glob} must be relative to the repo root`);
+        } else if (segments.includes(".")) {
+          errors.push(`${name}: path ${glob} must be written without ./ segments`);
+        }
+        if (segments.some((seg) => seg.includes("**") && seg !== "**")) {
+          errors.push(`${name}: path ${glob}: ** must be a whole path segment (use * inside a segment)`);
         }
       }
     }

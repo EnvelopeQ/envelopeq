@@ -6,8 +6,6 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { checkMap } from "./lib/impact-map.mjs";
-
 const USAGE = "usage: scripts/impact-check [--root <repo-dir>]";
 
 function fail(message) {
@@ -18,8 +16,10 @@ function fail(message) {
 function parseArgs(argv) {
   let root;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--root" && argv[i + 1]) root = argv[++i];
-    else if (argv[i] === "-h" || argv[i] === "--help") {
+    if (argv[i] === "--root") {
+      root = argv[++i];
+      if (!root) fail(`--root needs a directory\n${USAGE}`);
+    } else if (argv[i] === "-h" || argv[i] === "--help") {
       console.log(USAGE);
       process.exit(0);
     } else fail(`unknown argument ${argv[i]}\n${USAGE}`);
@@ -32,6 +32,15 @@ function git(cwd, args) {
 }
 
 const { root: rootArg } = parseArgs(process.argv.slice(2));
+
+// Loaded here, not with a static import, so a missing `npm ci` is exit 2, not a crash with exit 1.
+let checkMap;
+try {
+  ({ checkMap } = await import("./lib/impact-map.mjs"));
+} catch (err) {
+  if (err?.code !== "ERR_MODULE_NOT_FOUND") throw err;
+  fail("dependencies missing: run npm ci --prefix scripts");
+}
 
 let root;
 let files;
@@ -54,6 +63,7 @@ const errors = checkMap(text, files);
 if (errors.length > 0) {
   for (const e of errors) console.error(`impact-check: ${e}`);
   console.error(`impact-check: ${errors.length} problem(s). Add the paths to a feature in impact-map.yml.`);
-  process.exit(1);
+  process.exitCode = 1; // not process.exit(): let stderr flush on pipes
+} else {
+  console.log(`impact-check: OK (${files.length} files covered)`);
 }
-console.log(`impact-check: OK (${files.length} files covered)`);

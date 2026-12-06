@@ -1,7 +1,8 @@
 # Impact map: which feature owns which files, and what each feature builds on.
 #
-# Used by scripts/impact-check (CI: every tracked file must be covered), scripts/affected
-# (which tests to run) and the review (direct and transitive impact of a change).
+# Checked by scripts/impact-check (every tracked file must be covered; run `npm ci --prefix
+# scripts` first). Read by the review for direct and transitive impact, and by
+# scripts/affected (T0.3) to choose tests. CI runs the check once T0.3 (#3) adds the job.
 #
 # Schema (version 1), one entry per feature:
 #   id:          F<nn>-<slug>, unique. Ranges:
@@ -9,8 +10,9 @@
 #                  F2x Kotlin   F3x Swift   F4x Dart   F5x Node   F6x .NET
 #                  F7x Java     F8x Go      F9x web, examples, testbed
 #   description: one line
-#   paths:       globs relative to the repo root; `**` spans directories (dotfiles included),
-#                `*` stays inside one directory. Every glob must match at least one tracked file.
+#   paths:       globs relative to the repo root, no leading `./`. `**` is a whole segment and
+#                spans directories (dotfiles included); `*` and `?` stay inside one directory;
+#                `[ ] { }` are literal. Every glob must match at least one tracked file.
 #   depends_on:  optional; ids this feature builds on. A change here impacts every feature
 #                that depends on it, directly or transitively. No cycles.
 #   tests:       optional; commands that test this feature.
