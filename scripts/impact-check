@@ -34,12 +34,15 @@ function git(cwd, args) {
 const { root: rootArg } = parseArgs(process.argv.slice(2));
 
 // Loaded here, not with a static import, so a missing `npm ci` is exit 2, not a crash with exit 1.
+// Any other load failure is exit 2 too: exit 1 means findings in the map.
 let checkMap;
 try {
   ({ checkMap } = await import("./lib/impact-map.mjs"));
 } catch (err) {
-  if (err?.code !== "ERR_MODULE_NOT_FOUND") throw err;
-  fail("dependencies missing: run npm ci --prefix scripts");
+  if (err?.code === "ERR_MODULE_NOT_FOUND" && /'yaml'/.test(err.message)) {
+    fail("dependencies missing: run npm ci --prefix scripts");
+  }
+  fail(`cannot load scripts/lib/impact-map.mjs (${err?.code ?? err?.message ?? err})`);
 }
 
 let root;
@@ -62,7 +65,9 @@ try {
 const errors = checkMap(text, files);
 if (errors.length > 0) {
   for (const e of errors) console.error(`impact-check: ${e}`);
-  console.error(`impact-check: ${errors.length} problem(s). Add the paths to a feature in impact-map.yml.`);
+  const uncovered = errors.some((e) => e.endsWith(" is not covered by any feature"));
+  const hint = uncovered ? "Add the paths to a feature in impact-map.yml." : "Fix impact-map.yml as listed above.";
+  console.error(`impact-check: ${errors.length} problem(s). ${hint}`);
   process.exitCode = 1; // not process.exit(): let stderr flush on pipes
 } else {
   console.log(`impact-check: OK (${files.length} files covered)`);

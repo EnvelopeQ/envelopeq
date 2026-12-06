@@ -7,7 +7,8 @@ Thanks for helping. EnvelopeQ is security software, so the process is strict.
 3. **Test first.** New behaviour needs a test that would fail without it. Changes to the
    core, FFI or a binding must pass the conformance vectors. Before you push, run
    `scripts/affected --run`: it runs the CI jobs your change touches (needs bash 4.4+, git and
-   [yq](https://github.com/mikefarah/yq) v4).
+   [yq](https://github.com/mikefarah/yq) v4; the `repo` job, selected by any change to
+   `scripts/`, `impact-map.yml` or the workflows, also needs Node 24+ with npm and shellcheck).
 4. **Commit** with [Conventional Commits](https://www.conventionalcommits.org/) and a scope,
    e.g. `fix(node): reject oversized body`. Sign your commits.
 5. **Open a pull request** using the template. Keep it small (about 400 changed lines).

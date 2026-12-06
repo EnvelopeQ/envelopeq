@@ -1,5 +1,6 @@
 // Pure functions over impact-map.yml: parse, validate, glob matching and coverage.
-// No I/O here, so scripts/impact-check and scripts/affected can share it and tests stay fast.
+// No I/O here, so tests stay fast. Used by scripts/impact-check; scripts/affected is still bash
+// and is to move onto this module (#60).
 import { parse } from "yaml";
 
 /** Schema version this module understands. */
@@ -15,9 +16,10 @@ const JOB_KEYS = new Set(["paths", "run"]);
 /** CI job names, as scripts/affected and .github/workflows/ci.yml use them. */
 export const JOB_PATTERN = /^[a-z0-9-]+$/;
 
-// CI globs are matched by bash in scripts/affected, where `*` also matches `/`. Only a literal
-// path, optionally ending in `/**`, means the same in bash and in matchesGlob.
-const CI_GLOB_PATTERN = /^[^*?[\]{}\\]+(\/\*\*)?$/;
+// CI globs are matched by bash in scripts/affected, where `*` also matches `/` and extglob
+// (`@( )`, `!( )`, `+( )`, `|`) is on. Only a literal path without glob or extglob characters,
+// optionally ending in `/**`, means the same in bash and in matchesGlob.
+const CI_GLOB_PATTERN = /^[^*?[\]{}\\()@!+|]+(\/\*\*)?$/;
 
 /**
  * Turns a glob into an anchored RegExp over `/`-separated repo-relative paths.
@@ -124,7 +126,8 @@ export function validateMap(map) {
     if (!isPlainObject(f) || typeof f.id !== "string" || !isStringList(f.depends_on ?? [])) continue;
     const known = [];
     for (const dep of f.depends_on ?? []) {
-      if (dep === f.id) errors.push(`${f.id} depends on itself`);
+      if (known.includes(dep)) errors.push(`${f.id} lists ${dep} twice in depends_on`);
+      else if (dep === f.id) errors.push(`${f.id} depends on itself`);
       else if (!ids.has(dep)) errors.push(`${f.id} depends on unknown feature ${dep}`);
       else known.push(dep);
     }

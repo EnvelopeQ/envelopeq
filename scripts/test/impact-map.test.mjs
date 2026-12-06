@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseYaml } from "yaml";
 import {
   globToRegExp,
   matchesGlob,
@@ -143,6 +145,13 @@ test("depends_on must name existing features", () => {
   assert.match(errors.join("\n"), /F13-ffi depends on unknown feature F12-core/);
 });
 
+test("depends_on must not list a feature twice", () => {
+  const errors = validateMap(
+    map(feature("F12-core", ["core/**"]), feature("F13-ffi", ["ffi/**"], { depends_on: ["F12-core", "F12-core"] })),
+  );
+  assert.match(errors.join("\n"), /F13-ffi lists F12-core twice in depends_on/);
+});
+
 test("a feature cannot depend on itself", () => {
   const errors = validateMap(map(feature("F12-core", ["core/**"], { depends_on: ["F12-core"] })));
   assert.match(errors.join("\n"), /F12-core depends on itself/);
@@ -197,7 +206,8 @@ test("CI globs are literal paths or <dir>/**, so bash and impact-check read them
   for (const ok of ["impact-map.yml", ".github/workflows/**", "core/**", "rust-toolchain.toml"]) {
     assert.equal(check(ok), "", ok);
   }
-  for (const bad of ["*clippy.toml", "rust-toolchain*", "**/clippy.toml", "a/**/b", "a?.md", "a[1]", "x{a,b}", "a\\b"]) {
+  const extglob = ["a@(b)", "a!(b)", "a+(b)", "(a)", "a|b"];
+  for (const bad of ["*clippy.toml", "rust-toolchain*", "**/clippy.toml", "a/**/b", "a?.md", "a[1]", "x{a,b}", "a\\b", ...extglob]) {
     assert.match(check(bad), /literal path or end in \/\*\*/, bad);
   }
   assert.match(check("./core/**"), /without \.\//);
@@ -365,17 +375,63 @@ test("CLI exits 2 when --root has no value", () => {
   }
 });
 
-test("CLI exits 2 with a hint when dependencies are not installed", (t) => {
-  // A copy of the scripts without node_modules: the yaml import fails.
-  const dir = mkdtempSync(join(tmpdir(), "impact-check-nodeps-"));
+// A copy of the CLI outside scripts/, so its imports cannot reach scripts/node_modules.
+// `lib` is the lib source to write, or null to leave lib/impact-map.mjs out.
+function cliCopy(t, lib) {
+  const dir = mkdtempSync(join(tmpdir(), "impact-check-copy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "lib"));
   writeFileSync(join(dir, "impact-check"), readFileSync(cli));
   writeFileSync(join(dir, "package.json"), readFileSync(join(here, "..", "package.json")));
-  writeFileSync(join(dir, "lib", "impact-map.mjs"), readFileSync(join(here, "..", "lib", "impact-map.mjs")));
-  const r = spawnSync(process.execPath, [join(dir, "impact-check"), "--root", repoRoot], { encoding: "utf8" });
+  if (lib !== null) {
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(join(dir, "lib", "impact-map.mjs"), lib);
+  }
+  return dir;
+}
+
+// True when `yaml` resolves from `dir`, e.g. a stray node_modules above the temp directory.
+function yamlResolvesFrom(dir) {
+  try {
+    createRequire(join(dir, "x.js")).resolve("yaml");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const runCopy = (dir) => spawnSync(process.execPath, [join(dir, "impact-check"), "--root", repoRoot], { encoding: "utf8" });
+
+test("CLI exits 2 with a hint when dependencies are not installed", (t) => {
+  const dir = cliCopy(t, readFileSync(join(here, "..", "lib", "impact-map.mjs")));
+  if (yamlResolvesFrom(dir)) return t.skip("yaml resolves from a node_modules above the temp directory");
+  const r = runCopy(dir);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /npm ci --prefix scripts/);
+});
+
+test("CLI exits 2 without the npm hint when its own lib is missing", (t) => {
+  const r = runCopy(cliCopy(t, null));
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /cannot load/);
+  assert.doesNotMatch(r.stderr, /npm ci/);
+});
+
+test("CLI exits 2, not 1, when the lib fails to load for another reason", (t) => {
+  const r = runCopy(cliCopy(t, 'throw new Error("boom");\n'));
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /cannot load/);
+});
+
+test("CLI footer names the fix for the kind of problem", (t) => {
+  const uncovered = tempRepo({ "impact-map.yml": cliMap, "core/README.md": "x", "stray.txt": "x" });
+  t.after(() => rmSync(uncovered, { recursive: true, force: true }));
+  assert.match(runCli(uncovered).stderr, /Add the paths to a feature/);
+  const broken = tempRepo({ "impact-map.yml": cliMap.replace("version: 1", "version: 2"), "core/README.md": "x" });
+  t.after(() => rmSync(broken, { recursive: true, force: true }));
+  const r = runCli(broken);
+  assert.equal(r.status, 1);
+  assert.doesNotMatch(r.stderr, /Add the paths to a feature/);
+  assert.match(r.stderr, /Fix impact-map\.yml/);
 });
 
 test("CLI exits 2 on an unknown argument", () => {
@@ -385,6 +441,16 @@ test("CLI exits 2 on an unknown argument", () => {
 });
 
 // --- self-check ---------------------------------------------------------------
+
+test("CI runs impact-check in the changes job, which runs on every PR", () => {
+  const ci = parseYaml(readFileSync(join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
+  const changes = ci.jobs.changes;
+  assert.equal(changes.if, undefined, "the changes job must not be conditional");
+  assert.ok(
+    changes.steps.some((step) => typeof step.run === "string" && /^\s*scripts\/impact-check\b/m.test(step.run)),
+    "a step in jobs.changes runs scripts/impact-check",
+  );
+});
 
 test("the real impact-map.yml covers this repository", () => {
   const r = runCli(repoRoot);

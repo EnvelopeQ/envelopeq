@@ -31,6 +31,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Every PR: a file no feature covers fails here, whichever jobs it selects.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24 # scripts/package.json engines
+      - run: npm ci --prefix scripts
+      - run: scripts/impact-check
       - id: affected
         env:
           BASE_REF: ${{ github.base_ref }}

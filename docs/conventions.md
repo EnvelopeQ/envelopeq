@@ -71,5 +71,5 @@ in `docs/adr/`.
 - Aim for at most ~400 changed lines, excluding generated code. Split larger work.
 - Every tracked file belongs to at least one feature in `impact-map.yml`. A PR that adds
   files or features updates the map. Check it with `npm ci --prefix scripts` and
-  `scripts/impact-check`; the CI `repo` job runs the same check.
+  `scripts/impact-check`; CI runs the same check on every pull request.
 - Commits on `main` are signed.

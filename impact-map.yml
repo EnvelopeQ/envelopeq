@@ -1,7 +1,7 @@
 # Impact map: which feature owns which files, and what each feature builds on.
 #
 # Checked by scripts/impact-check (every tracked file must be covered; run `npm ci --prefix
-# scripts` first); the CI `repo` job runs it. Read by the review for direct and transitive
+# scripts` first); CI runs it on every pull request (`changes` job). Read by the review for direct and transitive
 # impact, and by scripts/affected to choose CI jobs (`always` and `jobs` below).
 #
 # Schema (version 1), one entry per feature:
@@ -54,7 +54,8 @@ jobs:
   repo:
     paths: [scripts/**, impact-map.yml]
     run: >-
-      shellcheck scripts/affected scripts/test-affected &&
+      git ls-files -z scripts | xargs -0 awk 'FNR == 1 && /^#!.*bash/ { print FILENAME }' |
+      xargs shellcheck &&
       scripts/test-affected &&
       npm ci --prefix scripts &&
       npm test --prefix scripts &&
