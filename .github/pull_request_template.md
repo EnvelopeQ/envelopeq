@@ -25,6 +25,7 @@ Closes #
 - [ ] Follows `docs/conventions.md`; CI is green
 - [ ] New code has tests; a behaviour change has a test that fails without it
 - [ ] Core or format touched: conformance vectors pass in all bindings
-- [ ] AI review run; every finding fixed or answered here
+- [ ] Automated review run; every finding fixed or answered here
+- [ ] Checked against `docs/security-checklist.md`
 - [ ] Public API has doc comments; user-visible change is documented
 - [ ] `impact-map.yml` updated if a feature, path or test was added

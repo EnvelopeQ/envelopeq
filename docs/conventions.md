@@ -28,8 +28,10 @@ Anything a tool can check is checked in CI, not in review.
 - Cryptographic primitives come only from [libcrux](https://github.com/cryspen/libcrux).
   No layer implements its own primitive.
 - `spec/` and `test-vectors/` are the source of truth. They change only in a dedicated
-  `spec(...)` PR approved by both maintainers, never together with an implementation
-  change. A vector is never changed to make a test pass.
+  spec PR (`feat(spec):`, `fix(spec):` or `docs(spec):`; `feat(spec)!:` when breaking)
+  approved by both maintainers, never together with a binding or integration change. The
+  reference implementation and the vector generator change in the same PR. A vector is
+  never changed to make a test pass.
 
 ## Per language
 
