@@ -63,9 +63,9 @@ function send(path, body, headers = {}, port = gw.port) {
   });
 }
 
-// entries(path): the logged lines for one request path.
-function entries(path) {
-  return readFileSync(gw.logFile, "utf8")
+// entries(path, logFile): the logged lines for one request path.
+function entries(path, logFile = gw.logFile) {
+  return readFileSync(logFile, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))
@@ -77,11 +77,16 @@ const codings = [
   ["x-gzip", zlib.gzipSync],
   ["deflate", zlib.deflateSync],
   ["br", zlib.brotliCompressSync],
+  ["zstd", zlib.zstdCompressSync],
   [" GZip ", zlib.gzipSync], // content-coding names are case-insensitive (RFC 9110)
+  ["identity", (b) => b],
+  // Stacked: listed in the order applied, so decoded in reverse (RFC 9110 8.4).
+  ["gzip, br", (b) => zlib.brotliCompressSync(zlib.gzipSync(b))],
+  ["deflate,identity, zstd", (b) => zlib.zstdCompressSync(zlib.deflateSync(b))],
 ];
-for (const [coding, compress] of codings) {
+for (const [i, [coding, compress]] of codings.entries()) {
   test(`content-encoding '${coding}' is decoded in both directions`, async () => {
-    const path = `/enc/${coding.trim()}-${coding.length}`;
+    const path = `/enc/${i}`;
     assert.equal(await send(path, compress(Buffer.from(TEXT)), { "content-encoding": coding }), 200);
     const logged = entries(path);
     assert.deepEqual(logged.map((e) => e.dir), ["request", "response"]);
@@ -107,11 +112,45 @@ test("an undecodable body is logged as received, with the error code", async () 
   assert.equal(typeof req.decodeError, "string");
 });
 
-test("a decompression bomb is capped and the request still goes through", async () => {
-  const bomb = zlib.gzipSync(Buffer.alloc(MAX_BODY + 1));
-  assert.equal(await send("/bomb", bomb, { "content-encoding": "gzip" }), 200);
-  const [req] = entries("/bomb");
-  assert.equal(req.decodeError, "ERR_BUFFER_TOO_LARGE");
+test("an unknown content-coding is logged as received and marked unsupported", async () => {
+  for (const coding of ["compress", "gzip, x-unknown"]) {
+    const path = `/unsupported/${coding.length}`;
+    await send(path, TEXT, { "content-encoding": coding });
+    const [req] = entries(path);
+    assert.equal(req.body, TEXT);
+    assert.equal(req.decodeError, "unsupported");
+  }
+});
+
+test("a request that decodes to more than the cap gets 413 and is not forwarded", async () => {
+  const bomb = zlib.gzipSync(Buffer.concat([Buffer.from(TEXT), Buffer.alloc(MAX_BODY)]));
+  assert.equal(await send("/bomb", bomb, { "content-encoding": "gzip" }), 413);
+  assert.deepEqual(entries("/bomb"), []);
+});
+
+test("a response that decodes to more than the cap gets 502 and is not logged", async () => {
+  const bomb = zlib.gzipSync(Buffer.concat([Buffer.from(TEXT), Buffer.alloc(MAX_BODY)]));
+  const bomber = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => res.writeHead(200, { "content-encoding": "gzip" }).end(bomb));
+  });
+  await new Promise((r) => bomber.listen(0, "127.0.0.1", r));
+  const gw2 = await startGateway(`127.0.0.1:${bomber.address().port}`);
+  try {
+    assert.equal(await send("/response-bomb", "x", {}, gw2.port), 502);
+    assert.deepEqual(entries("/response-bomb", gw2.logFile).map((e) => e.dir), ["request"]);
+  } finally {
+    gw2.stop();
+    bomber.close();
+  }
+});
+
+test("an UPSTREAM without a valid port stops the gateway at startup", async () => {
+  for (const upstreamAddr of ["stub-server", "stub-server:http", "stub-server:0"]) {
+    const child = spawn(process.execPath, [gatewayJs], { env: { ...process.env, PORT: "0", UPSTREAM: upstreamAddr } });
+    const code = await new Promise((r) => child.on("exit", r));
+    assert.equal(code, 2, upstreamAddr);
+  }
 });
 
 test("a body that is not UTF-8 is logged as base64", async () => {

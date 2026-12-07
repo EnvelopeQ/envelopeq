@@ -78,6 +78,18 @@ test("an internal error exits 2, never 1, and prints no log data", () => {
   assert.ok(!(r.stdout + r.stderr).includes("secret"));
 });
 
+test("a body the gateway could not decode: exit 2 without the canary, 1 with it", () => {
+  const line = (body) => JSON.stringify({ dir: "request", headers: {}, body, bodyEncoding: "base64", decodeError: "unsupported" });
+  const r = run([CANARY], `clean
+${line("AAAA")}
+`);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /-:2 undecoded/);
+  assert.equal(run([CANARY], `${line("AAAA")}
+body ${CANARY}
+`).code, 1, "a hit still wins");
+});
+
 test("log without the canary, or with a different canary: exit 0", () => {
   assert.equal(run([CANARY], "nothing here\n").code, 0);
   assert.equal(run([CANARY], `body ${OTHER}\n`).code, 0);

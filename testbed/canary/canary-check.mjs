@@ -7,6 +7,8 @@
 // exit 2 on usage, I/O or internal errors (never 1, so a crash cannot pass as "found").
 // Encoded forms are also matched with whitespace and JSON `\r` `\n` `\t` escapes removed, so
 // base64 wrapped at MIME line length inside one log line is still caught.
+// A gateway log line with `"decodeError"` holds a body the gateway could not decode, so the
+// canary may hide in it: it is printed as `file:line undecoded` and, without a hit, exits 2.
 import { readFileSync } from "node:fs";
 
 const FORMAT = /^EQ-CANARY-[0-9a-f]{32}$/;
@@ -31,7 +33,7 @@ function forms(canary) {
   return out;
 }
 
-// main(): true if the canary was found.
+// main(): 1 if the canary was found, else 2 if a body was undecoded, else 0.
 function main() {
   const [canary, ...files] = process.argv.slice(2);
   if (!canary) fail("usage: canary-check <canary> [file...]");
@@ -39,6 +41,7 @@ function main() {
 
   const wanted = forms(canary);
   let found = false;
+  let undecoded = false;
   for (const name of files.length ? files : ["-"]) {
     let text;
     try {
@@ -47,6 +50,10 @@ function main() {
       fail(`cannot read ${name}: ${e.code ?? "error"}`);
     }
     text.split("\n").forEach((line, i) => {
+      if (line.includes('"decodeError":')) {
+        console.log(`${name}:${i + 1} undecoded`);
+        undecoded = true;
+      }
       const squeezed = line.replace(/\\[nrt]|\s/g, "");
       for (const [form, s] of wanted) {
         if (line.includes(s) || (form !== "raw" && squeezed.includes(s))) {
@@ -57,11 +64,11 @@ function main() {
       }
     });
   }
-  return found;
+  return found ? 1 : undecoded ? 2 : 0;
 }
 
 try {
-  process.exit(main() ? 1 : 0);
+  process.exit(main());
 } catch (e) {
   fail(`internal error ${e.name}`); // the name only: a message could quote log data
 }

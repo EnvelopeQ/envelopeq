@@ -9,8 +9,12 @@ import http from "node:http";
 import zlib from "node:zlib";
 
 const PORT = Number(process.env.PORT ?? 8080);
-const [upHost, upPort] = (process.env.UPSTREAM ?? "stub-server:8081").split(":");
-const UPSTREAM = { host: upHost, port: Number(upPort) };
+const upMatch = /^(.+):(\d+)$/.exec(process.env.UPSTREAM ?? "stub-server:8081");
+const UPSTREAM = { host: upMatch?.[1], port: Number(upMatch?.[2]) };
+if (!(UPSTREAM.port >= 1 && UPSTREAM.port <= 65535)) {
+  console.error("gateway: UPSTREAM must be host:port with a port from 1 to 65535");
+  process.exit(2);
+}
 const LOG_FILE = process.env.LOG_FILE ?? "/var/log/gateway/bodies.jsonl";
 // Cap on a buffered body and on a decoded body (security checklist: bodies have a maximum size).
 const MAX_BODY = 8 * 1024 * 1024;
@@ -22,16 +26,29 @@ const DECODE = {
   "x-gzip": (b) => zlib.gunzipSync(b, Z),
   deflate: (b) => zlib.inflateSync(b, Z),
   br: (b) => zlib.brotliDecompressSync(b, BR),
+  zstd: (b) => zlib.zstdDecompressSync(b, { maxOutputLength: MAX_BODY }),
+  identity: (b) => b,
 };
 
+// Thrown when a body decodes to more than MAX_BODY; carries a code only, like every error here.
+const TOO_LARGE = { code: "ETOOLARGE" };
+
 // Decoded for logging only (a compressed plaintext would hide the canary); forwarded as received.
+// Stacked codings are listed in the order applied, so they are decoded in reverse (RFC 9110 8.4).
+// Throws TOO_LARGE: the caller rejects the body (413 or 502) and does not log it.
 function plain(buf, headers) {
-  const coding = String(headers["content-encoding"] ?? "").trim().toLowerCase(); // case-insensitive (RFC 9110)
-  if (!Object.hasOwn(DECODE, coding)) return { bytes: buf };
+  const codings = String(headers["content-encoding"] ?? "")
+    .toLowerCase() // case-insensitive (RFC 9110)
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .reverse();
+  // A failed decode is logged as received, marked with decodeError; canary-check exits 2 on it.
+  if (!codings.every((c) => Object.hasOwn(DECODE, c))) return { bytes: buf, decodeError: "unsupported" };
   try {
-    return { bytes: DECODE[coding](buf) };
+    return { bytes: codings.reduce((b, c) => DECODE[c](b), buf) };
   } catch (e) {
-    // Logged as received: the check sees only the raw (still compressed) bytes.
+    if (e.code === "ERR_BUFFER_TOO_LARGE") throw TOO_LARGE;
     return { bytes: buf, decodeError: String(e.code ?? e.name) };
   }
 }
@@ -73,11 +90,16 @@ const server = http.createServer(async (req, res) => {
     const reqBody = await read(req);
     if (reqBody === null) return res.writeHead(413).end();
     const entry = { method: req.method, path: req.url };
-    log({ dir: "request", ...entry }, reqBody, req.headers);
+    try {
+      log({ dir: "request", ...entry }, reqBody, req.headers);
+    } catch (e) {
+      if (e === TOO_LARGE) return res.writeHead(413).end(); // over the cap decoded: not forwarded
+      throw e;
+    }
     const up = http.request({ ...UPSTREAM, method: req.method, path: req.url, headers: req.headers }, async (upRes) => {
       try {
         const resBody = await read(upRes);
-        if (resBody === null) return fail(res, { code: "ETOOLARGE" });
+        if (resBody === null) return fail(res, TOO_LARGE);
         log({ dir: "response", ...entry, status: upRes.statusCode }, resBody, upRes.headers);
         res.writeHead(upRes.statusCode, upRes.headers).end(resBody);
       } catch (e) {
