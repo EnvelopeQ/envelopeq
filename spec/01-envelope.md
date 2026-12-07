@@ -6,8 +6,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 817
 
 This chapter defines how a client encrypts an HTTP request body to a server key, what the
 encryption binds to, and how the server encrypts the response. Key IDs, the manifest that
-publishes server keys, the policy and the full error code table are in the manifest chapter
-(T1.2, #8). Device signatures, replay protection and time are in T1.3 (#9).
+publishes server keys, the policy and the crypto, manifest and policy error codes are in
+chapter 2 (`02-manifest-policy.md`). Device signatures, replay protection and time are in T1.3 (#9).
 
 ## 1.1 Notation
 
@@ -32,7 +32,7 @@ A suite is a KEM ID, a KDF ID and an AEAD ID. Format version 1 defines one suite
 
 HPKE runs in base mode (`0x00`). An implementation MUST reject any other suite (E105).
 Which suite a key uses is fixed by the signed manifest, and the policy says which suites
-are allowed (T1.2). The suite IDs in an envelope are checked against both; they never
+are allowed (2.4). The suite IDs in an envelope are checked against both; they never
 choose the algorithm.
 
 ## 1.3 Request envelope
@@ -45,7 +45,7 @@ The request body is the envelope:
 envelope = hdr || enc || ct
 
 hdr = encode(1, version)    -- 0x01
-   || key_id                -- 16 bytes, opaque, assigned by the manifest
+   || key_id                -- 16 bytes, derived from the key (2.2)
    || encode(2, kem_id)
    || encode(2, kdf_id)
    || encode(2, aead_id)    -- hdr is 23 bytes
@@ -113,23 +113,22 @@ The server MUST check, in this order, and stop at the first failure:
 
 1. `Content-Type` is `application/envelopeq-request` (E101).
 2. The body is not larger than the maximum envelope size (E102). The check is made before
-   the whole body is read into memory. Until the policy defines the maximum (T1.2), it is
-   1 048 576 bytes.
+   the whole body is read into memory. The maximum is the server's `max_envelope_size`
+   (2.4.3), at most 1 048 576 bytes.
 3. The body is at least 23 bytes and the version byte is `0x01` (E103 if shorter than
    23 bytes, E104 if the version is different).
 4. The suite IDs name a suite defined in 1.2 (E105), and the body is at least
    `23 + Nenc + Nt` bytes for that suite (E103).
 5. `method`, `target` and `content_type` are within the bounds of 1.3.3 (E106).
 6. `key_id` names a server key in the current manifest, and the suite IDs equal that
-   key's suite and are allowed by the policy (manifest and policy errors, T1.2).
+   key's suite and are allowed by the policy (E310, E311, E312; 2.4.4).
 7. `ctx = SetupBaseR(enc, skR, info)` and `plaintext = ctx.Open(aad, ct)`. Any failure,
-   in the KEM or in the AEAD, is one crypto error with one code (T1.2); the response does
-   not say which step failed.
+   in the KEM or in the AEAD, is E201 (2.5); the response does not say which step failed.
 
 Replay checks (T1.3) run after step 7 and before the request has any side effect.
 
 A failure in steps 1 to 7 gets an unencrypted error response, because no response key
-exists yet. Its body and codes are defined in T1.2. It MUST NOT contain any part of the
+exists yet. Its format is defined in 2.6. It MUST NOT contain any part of the
 envelope.
 
 ## 1.4 Response envelope
@@ -176,13 +175,12 @@ body     = response_nonce || ct          -- at least L + Nt = 48 bytes
 
 The client MUST check, in this order, and stop at the first failure:
 
-1. `Content-Type` is `application/envelopeq-response` (E108). A response with another
-   content type is an unencrypted error response (1.3.5) and is handled as T1.2 says;
-   it is never treated as a successful response.
+1. `Content-Type` is `application/envelopeq-response`. A response with
+   `Content-Type: application/problem+json` is an unencrypted error response (E313, 2.6).
+   Any other content type is E108. Neither is ever treated as a successful response.
 2. The body is at least `L + Nt` bytes (E107), and `content_type` is within bounds (E106).
 3. Derive `aead_key` and `aead_nonce` as in 1.4.2 from its own `ctx`, `enc` and the
-   received `response_nonce`, then open `ct` with `resp_aad`. A failure is the crypto
-   error for a failed open (T1.2).
+   received `response_nonce`, then open `ct` with `resp_aad`. A failure is E202 (2.5).
 
 ## 1.5 Format error codes
 
@@ -192,7 +190,7 @@ what any observer of the message can already see.
 | Code | Where | Condition |
 | --- | --- | --- |
 | E101 | server | Request `Content-Type` is not `application/envelopeq-request`. |
-| E102 | server | Request body is larger than the maximum envelope size. |
+| E102 | both | Request envelope is larger than the maximum envelope size (the client checks before it seals, 2.4.2). |
 | E103 | server | Request body is shorter than the minimum for its version and suite. |
 | E104 | server | Unsupported envelope version. |
 | E105 | server | Suite IDs do not name a suite defined in 1.2. |
@@ -200,9 +198,9 @@ what any observer of the message can already see.
 | E107 | client | Response body is shorter than `L + Nt`. |
 | E108 | client | Response `Content-Type` is not `application/envelopeq-response`. |
 
-Codes for an unknown key ID, a suite that does not match the manifest or the policy, and a
-failed open are in the crypto (`E2xx`) and manifest and policy (`E3xx`) ranges, numbered in
-T1.2.
+The crypto (`E2xx`) and the manifest and policy (`E3xx`) codes, including those for an
+unknown key ID, a suite that does not match the key or the policy, and a failed open, are
+in 2.7.
 
 ## 1.6 Not in format version 1
 
