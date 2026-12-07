@@ -6,6 +6,8 @@ x-node: &node
   image: node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
   user: node
   read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 services:
   gateway:
@@ -13,8 +15,9 @@ services:
     command: [node, /app/gateway.mjs]
     volumes: [./gateway:/app:ro]
     # Body log in memory, gone at `down`, never on the host.
-    tmpfs: [/var/log/gateway]
+    tmpfs: ["/var/log/gateway:size=64m"]
     ports: ["127.0.0.1:8080:8080"]
+    networks: [default, upstream]
     depends_on:
       stub-server: { condition: service_healthy }
     healthcheck:
@@ -27,8 +30,13 @@ services:
     <<: *node
     command: [node, /app/server.mjs]
     volumes: [./stub-server:/app:ro]
+    networks: [upstream] # internal: no outbound network
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:8081/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 1s
       timeout: 2s
       retries: 30
+
+networks:
+  upstream:
+    internal: true

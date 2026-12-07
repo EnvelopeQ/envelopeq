@@ -63,6 +63,21 @@ test("gateway log line with the canary in a base64 body: exit 1", () => {
   assert.equal(run([CANARY], `${line}\n`).code, 1);
 });
 
+test("base64 wrapped at MIME line length inside one JSON line: exit 1", () => {
+  const b64 = Buffer.concat([Buffer.from("x".repeat(70)), Buffer.from(CANARY)]).toString("base64");
+  const wrapped = b64.match(/.{1,76}/g).join("\r\n");
+  assert.notEqual(run([CANARY], `${b64.slice(0, 76)}\n`).code, 1, "the canary is not on the first wrapped line alone");
+  assert.equal(run([CANARY], `${JSON.stringify({ body: wrapped })}\n`).code, 1);
+});
+
+test("an internal error exits 2, never 1, and prints no log data", () => {
+  // Make the line split throw, as a huge log would (RangeError: Invalid string length).
+  const boom = "data:text/javascript,String.prototype.split=function(){throw new RangeError('Invalid string length')}";
+  const r = spawnSync(process.execPath, ["--import", boom, check, CANARY], { input: `secret ${CANARY}\n`, encoding: "utf8" });
+  assert.equal(r.status, 2, r.stderr);
+  assert.ok(!(r.stdout + r.stderr).includes("secret"));
+});
+
 test("log without the canary, or with a different canary: exit 0", () => {
   assert.equal(run([CANARY], "nothing here\n").code, 0);
   assert.equal(run([CANARY], `body ${OTHER}\n`).code, 0);
