@@ -88,8 +88,14 @@ features:
       - "npm ci --prefix scripts && npm test --prefix scripts"
       - "scripts/impact-check"
 
+  - id: F10-spec
+    description: Protocol specification, the source of truth for every implementation
+    paths:
+      - "spec/**"
+
   - id: F12-core
     description: Rust core (placeholder until M2) and the Rust workspace settings
+    depends_on: [F10-spec]
     paths:
       - "core/**"
       - "Cargo.toml"
