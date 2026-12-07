@@ -1,0 +1,211 @@
+# 1. Envelope format, request binding and response format
+
+Status: draft (format version 1). Decision record: `docs/adr/0001-envelope-wire-format.md`.
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
+
+This chapter defines how a client encrypts an HTTP request body to a server key, what the
+encryption binds to, and how the server encrypts the response. Key IDs, the manifest that
+publishes server keys, the policy and the crypto, manifest and policy error codes are in
+chapter 2 (`02-manifest-policy.md`). Device signatures, replay protection and time are in T1.3 (#9).
+
+## 1.1 Notation
+
+- `||` is byte concatenation.
+- `encode(n, x)` is the integer `x` as `n` bytes, big-endian (network byte order).
+- `lp(x)` is `encode(2, len(x)) || x`: a byte string with a 2-byte length prefix.
+- `"text"` is the ASCII bytes of the text, without a terminator.
+- HPKE functions (`SetupBaseS`, `SetupBaseR`, `Seal`, `Open`, `Export`) and the KDF
+  functions `Extract` and `Expand` are those of RFC 9180 for the suite in use.
+  `Nenc` is the KEM's encapsulated key length; `Nk`, `Nn` and `Nt` are the AEAD key,
+  nonce and tag lengths.
+
+## 1.2 Suites
+
+A suite is a KEM ID, a KDF ID and an AEAD ID. Format version 1 defines one suite:
+
+| Field | Algorithm | ID | Lengths |
+| --- | --- | --- | --- |
+| KEM | X-Wing, draft-connolly-cfrg-xwing-kem-06 | `0x647a` | `Nenc` = 1120, public key 1216, shared secret 32 |
+| KDF | HKDF-SHA256 | `0x0001` | - |
+| AEAD | AES-256-GCM | `0x0002` | `Nk` = 32, `Nn` = 12, `Nt` = 16 |
+
+HPKE runs in base mode (`0x00`). An implementation MUST reject any other suite (E105).
+Which suite a key uses is fixed by the signed manifest, and the policy says which suites
+are allowed (2.4). The suite IDs in an envelope are checked against both; they never
+choose the algorithm.
+
+## 1.3 Request envelope
+
+### 1.3.1 Layout
+
+The request body is the envelope:
+
+```
+envelope = hdr || enc || ct
+
+hdr = encode(1, version)    -- 0x01
+   || key_id                -- 16 bytes, derived from the key (2.2)
+   || encode(2, kem_id)
+   || encode(2, kdf_id)
+   || encode(2, aead_id)    -- hdr is 23 bytes
+
+enc  -- Nenc bytes (1120 for X-Wing)
+ct   -- the rest of the body, at least Nt bytes
+```
+
+The smallest valid version 1 envelope is 23 + 1120 + 16 = 1159 bytes (empty plaintext).
+
+### 1.3.2 HTTP message
+
+- `Content-Type` MUST be `application/envelopeq-request`, with no parameters.
+- `EnvelopeQ-Content-Type` carries the media type of the plaintext body. It MAY be absent;
+  then the content type is the empty string. Its value is used byte-exact.
+- The method and request target are those of the HTTP request that carries the envelope.
+
+### 1.3.3 Bound values
+
+`info` binds the envelope header into the HPKE key schedule:
+
+```
+info = "envelopeq request" || encode(1, 0) || hdr
+```
+
+`aad` binds the HTTP message to the ciphertext:
+
+```
+aad = lp(method) || lp(target) || lp(content_type)
+```
+
+- `method`: the request method token exactly as sent, case-sensitive (`POST`, not `post`).
+  1 to 32 bytes.
+- `target`: the request target in origin-form exactly as the client sent it: the absolute
+  path, then `?` and the query if the request has one. No percent-decoding, no case change,
+  no removal of dot segments or duplicate slashes. 1 to 8192 bytes.
+- `content_type`: the value of `EnvelopeQ-Content-Type`, byte-exact, or the empty string.
+  0 to 256 bytes.
+
+A value outside its bounds is rejected before any cryptography (E106).
+
+A gateway or framework between the client and the code that opens the envelope MUST pass
+the original method, target and `EnvelopeQ-Content-Type` unchanged, or rebuild them
+exactly. A gateway that strips a path prefix MUST give the opening code the target as the
+client sent it. If it does not, `open` fails.
+
+### 1.3.4 Seal (client)
+
+Input: the server public key `pkR` and its `key_id` and suite (from the verified manifest),
+the method, target, content type and plaintext body.
+
+```
+hdr = encode(1, 0x01) || key_id || encode(2, kem_id) || encode(2, kdf_id) || encode(2, aead_id)
+enc, ctx = SetupBaseS(pkR, info)
+ct = ctx.Seal(aad, plaintext)
+envelope = hdr || enc || ct
+```
+
+`Seal` is called once per context. The client keeps `ctx` (or the secret exported from it,
+1.4.2) and `enc` until the response arrives.
+
+### 1.3.5 Open (server)
+
+The server MUST check, in this order, and stop at the first failure:
+
+1. `Content-Type` is `application/envelopeq-request` (E101).
+2. The body is not larger than the maximum envelope size (E102). The check is made before
+   the whole body is read into memory. The maximum is the server's `max_envelope_size`
+   (2.4.3), at most 1 048 576 bytes.
+3. The body is at least 23 bytes and the version byte is `0x01` (E103 if shorter than
+   23 bytes, E104 if the version is different).
+4. The suite IDs name a suite defined in 1.2 (E105), and the body is at least
+   `23 + Nenc + Nt` bytes for that suite (E103).
+5. `method`, `target` and `content_type` are within the bounds of 1.3.3 (E106).
+6. `key_id` names a server key in the current manifest, and the suite IDs equal that
+   key's suite and are allowed by the policy (E310, E311, E312; 2.4.4).
+7. `ctx = SetupBaseR(enc, skR, info)` and `plaintext = ctx.Open(aad, ct)`. Any failure,
+   in the KEM or in the AEAD, is E201 (2.5); the response does not say which step failed.
+
+Replay checks (T1.3) run after step 7 and before the request has any side effect.
+
+A failure in steps 1 to 7 gets an unencrypted error response, because no response key
+exists yet. Its format is defined in 2.6. It MUST NOT contain any part of the
+envelope.
+
+## 1.4 Response envelope
+
+### 1.4.1 Scope
+
+Every response to a request that was opened (1.3.5 step 7 succeeded) MUST be a response
+envelope, including error responses from the application. Status codes that cannot carry a
+body (1xx, 204, 304) MUST NOT be used for these responses. An empty result is sent as a
+status that allows a body, with an empty plaintext.
+
+### 1.4.2 Key derivation
+
+As in RFC 9458 section 4.4. `ctx` is the HPKE context of the request and `enc` is the
+request's encapsulated key:
+
+```
+L              = max(Nn, Nk)                        -- 32 for AES-256-GCM
+secret         = ctx.Export("envelopeq response", L)
+response_nonce = random(L)
+salt           = enc || response_nonce
+prk            = Extract(salt, secret)
+aead_key       = Expand(prk, "key", Nk)
+aead_nonce     = Expand(prk, "nonce", Nn)
+```
+
+`response_nonce` MUST come from a cryptographically secure random source and MUST be
+fresh for every response.
+
+### 1.4.3 Layout and bound values
+
+```
+resp_aad = encode(2, status) || lp(content_type)
+ct       = AEAD-Seal(aead_key, aead_nonce, resp_aad, plaintext)
+body     = response_nonce || ct          -- at least L + Nt = 48 bytes
+```
+
+- `status` is the HTTP status code of the response (for example 200 is `0x00c8`).
+- `content_type` is the value of the response's `EnvelopeQ-Content-Type` header, byte-exact,
+  or the empty string if the header is absent. 0 to 256 bytes.
+- The response `Content-Type` MUST be `application/envelopeq-response`, with no parameters.
+
+### 1.4.4 Open (client)
+
+The client MUST check, in this order, and stop at the first failure:
+
+1. `Content-Type` is `application/envelopeq-response`. A response with
+   `Content-Type: application/problem+json` is an unencrypted error response (E313, 2.6).
+   Any other content type is E108. Neither is ever treated as a successful response.
+2. The body is at least `L + Nt` bytes (E107), and `content_type` is within bounds (E106).
+3. Derive `aead_key` and `aead_nonce` as in 1.4.2 from its own `ctx`, `enc` and the
+   received `response_nonce`, then open `ct` with `resp_aad`. A failure is E202 (2.5).
+
+## 1.5 Format error codes
+
+These codes are stable. They are returned before any cryptography, so they reveal only
+what any observer of the message can already see.
+
+| Code | Where | Condition |
+| --- | --- | --- |
+| E101 | server | Request `Content-Type` is not `application/envelopeq-request`. |
+| E102 | both | Request envelope is larger than the maximum envelope size (the client checks before it seals, 2.4.2). |
+| E103 | server | Request body is shorter than the minimum for its version and suite. |
+| E104 | server | Unsupported envelope version. |
+| E105 | server | Suite IDs do not name a suite defined in 1.2. |
+| E106 | both | A bound value (method, target, content type) is outside its bounds. |
+| E107 | client | Response body is shorter than `L + Nt`. |
+| E108 | client | Response `Content-Type` is not `application/envelopeq-response`. |
+
+The crypto (`E2xx`) and the manifest and policy (`E3xx`) codes, including those for an
+unknown key ID, a suite that does not match the key or the policy, and a failed open, are
+in 2.7.
+
+## 1.6 Not in format version 1
+
+- Requests without a body (for example GET and HEAD) carry no envelope. How they are
+  protected is decided in T1.3 or a later version.
+- Streaming (chunked) encryption.
+- Binding the host (authority).
+- Hiding the plaintext content type from intermediaries.
