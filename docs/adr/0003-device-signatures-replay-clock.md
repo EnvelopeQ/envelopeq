@@ -53,7 +53,7 @@ does not change; only what is sealed does.
 
 **D2 - Hybrid signature, both required, over the whole request.**
 - The same pair as the manifest (ADR 0002, D2): ECDSA P-256 with SHA-256 (`r || s`) and
-  pure ML-DSA-65 with the context string `"envelopeq device"`.
+  pure ML-DSA-65 with the context string `"envelopeq device sig"`.
 - Both sign one `tbs` and both must verify.
 - `tbs` covers: the envelope header and `enc`, the bound HTTP values (method, target,
   content type), the timestamp, `request_id`, the device ID and SHA-256 of the body.
@@ -63,8 +63,9 @@ service. Through `enc` it is bound to this one envelope, so it cannot be moved t
 another envelope or another request.
 
 **D3 - Device ID from the keys; the application supplies the keys.**
-`device_id = SHA-256("envelopeq device" || 0x00 || device_ecdsa || device_mldsa)[0..16]`, the
-same pattern as `signer_id`. The device creates both keys itself. The ECDSA key lives in the
+`device_id = SHA-256("envelopeq device id" || 0x00 || device_ecdsa || device_mldsa)[0..16]`,
+the same pattern as `signer_id`. The ID and the signature use different labels. The device
+creates both keys itself, one pair per service, so two services cannot link a device. The ECDSA key lives in the
 hardware keystore where there is one; the ML-DSA key lives in software, encrypted at rest
 with a hardware-backed key where possible. How a device registers its public keys with
 the server is the application's business: the server SDK asks a `DeviceKeyProvider` for
@@ -76,28 +77,38 @@ The server setting `device_signatures` is `required` (the default) or `optional`
 service. An integration may require signatures on a route of an `optional` service, never
 the other way round. An unsigned request still has a timestamp and a `request_id`, so it
 gets the same replay protection. The SDK gives the application the verified device ID, or
-none; authorization stays with the application.
+none; authorization stays with the application. On a protected route a request without an
+envelope is rejected (E101) whatever its method; a body-less request is sealed with an
+empty body. A route without protection must be named as such in the configuration.
 
 **D5 - Replay: time window plus a cache of request IDs.**
 - The server accepts a request only if its timestamp is within `SKEW` (300 s, ADR 0002)
   of its own clock.
 - Within that window it remembers every `request_id` it has accepted for the service, and
   rejects one it has seen.
-- A `request_id` expires from the cache once its timestamp is out of the window, so the
-  cache holds at most about ten minutes of requests.
+- A `request_id` is kept until `timestamp + 2 * SKEW` by the cache's own clock. The extra
+  `SKEW` covers clock differences between server instances and the cache, which must stay
+  within `SKEW`. The cache holds about fifteen minutes of requests.
 - The check-and-insert is atomic, it runs after the signature check (so a bad signature
   cannot fill the cache), and it runs before the request has any side effect.
 - Every server instance that accepts a service's keys MUST share one cache. When the
-  cache cannot answer, the request fails (fail closed).
+  cache cannot answer, the request fails (fail closed). Entries that have not expired are
+  never evicted. Quotas per device and for unsigned requests keep a flood from filling
+  the whole cache.
+- The service is the one whose manifest lists the key that opened the envelope, never a
+  value from the request.
 
 **D6 - Clock: one interface, one skew, a correction from the server.**
 - Time is Unix seconds from `Clock`, as in chapter 2. The core never reads a clock itself.
 - When a timestamp is outside the window, the server's error response carries the
   server's time. That response is encrypted with the response key, so only the server
   could have written it.
-- The client then keeps an offset and uses it for request timestamps only. It may send
-  the request once more, sealed again, because the server guarantees that a request it
-  rejects for time has had no effect.
+- The client then keeps an offset per service, if the response came back within 10
+  seconds, and uses it for request timestamps only.
+- The client never resends by itself after an `E4xx` code. It cannot tell which copy of
+  its envelope a response answers: an intermediary can let the original run, drop its
+  response and send a late copy that gets E402 or E403. The application decides about a
+  retry, with a new envelope.
 - Manifest checks keep the device's own clock. The offset comes from a server whose key
   was accepted through the manifest, so it cannot be used to accept the manifest.
 
@@ -107,13 +118,16 @@ sent as a response envelope with the inner content type `application/envelopeq-p
 and the body `{"status":<n>,"code":"<Exxx>"}` (plus `"now"` for a time error). Unlike the
 unencrypted error response of chapter 2, the client can trust this one: it comes from the
 server that opened the request. A distinct media type keeps it apart from the application's
-own `application/problem+json` responses.
+own `application/problem+json` responses, and the integration refuses to send it on the
+application's behalf. The body is byte-exact, so every binding accepts the same bytes.
 
 **D8 - Error codes `E401` to `E409`.** Server: malformed request header, timestamp out of
 window, replay, unknown device, bad signature, signature required, replay cache
 unavailable. Client: device signing failed, malformed encrypted error response. The HTTP
-status is in clear, so the codes that an observer may learn are only these classes: 400,
-401, 409 and 503.
+status is in clear: 400, 403, 409 or 503. 403 and not 401, because a 401 needs a
+`WWW-Authenticate` challenge (RFC 9110) and makes some HTTP clients resend or fail before
+the body is read. An observer learns the status class, and can tell E402 from E401 by the
+longer body.
 
 **D9 - Requests without a body stay out of format version 1.** They carry no envelope
 (chapter 1, 1.6). Signing them needs a header-based design with its own replay and
@@ -171,6 +185,8 @@ response rules. Deferred to a later format version and a new ADR.
   clock. Rejected.
 - *A larger skew for requests.* Widens the replay window and the cache for every request.
   Rejected; the offset fixes wrong clocks instead.
+- *Resend once by itself after E402.* Simple for apps, but an intermediary can turn it into
+  a second run of a request that already succeeded (see D6). Rejected.
 
 **D7**
 - *Unencrypted problem details as in chapter 2.* The client could not trust them, and
@@ -192,14 +208,19 @@ response rules. Deferred to a later format version and a new ADR.
   - the replay note in 1.3.5 points to chapter 3;
   - 1.6 says that requests without a body are left to a later version.
 - Chapter 2 changes: the `E4xx` range is no longer reserved.
-- Servers need a shared replay cache per service (for example Redis), sized for about ten
-  minutes of requests. Without one, a replay to another instance succeeds.
-- Servers need a synced clock (NTP).
-- A client with a wrong clock fails its first request with an authenticated E402. With the
-  offset from that response, the request is sent once more and later requests work.
+- Servers need a shared replay cache per service (for example Redis), sized for about
+  fifteen minutes of requests. Without one, a replay to another instance succeeds.
+- Server instances and the cache need clocks within `SKEW` of each other (NTP).
+- A client with a wrong clock fails one request with an authenticated E402; later requests
+  use the offset. A clock so wrong that the manifest check fails (E304) gets no offset; the
+  user has to fix the clock.
+- The SDK never retries after an `E4xx` code. An application that retries makes a new
+  request and decides whether the operation is safe to repeat.
 - HTTP clients must not resend a sealed request on their own, for example OkHttp's
   transparent retry after a connection failure. A byte-identical resend is a replay
-  (E403). The integration seals a new envelope for any retry it makes.
+  (E403). This is a MUST for integrations in the spec.
+- An `optional` service lets anyone with the manifest put entries in its replay cache.
+  Quotas and a rate limit before the open are needed against a flood (T1.4).
 - The application owns device registration and revocation, through `DeviceKeyProvider`.
 - Threats addressed, for the threat model (T1.4):
   - a forged device identity;
