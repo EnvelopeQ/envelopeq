@@ -1,6 +1,6 @@
 # 0001 - Envelope wire format, request binding and response format
 
-Status: proposed (accepted when both maintainers approve the PR that adds it)
+Status: accepted (both maintainers approved #63, merged 2026-12-07)
 Issue: #7 (T1.1). Spec: `spec/01-envelope.md`.
 
 ## Context
