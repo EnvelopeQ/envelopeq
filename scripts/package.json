@@ -1,0 +1,16 @@
+{
+  "name": "envelopeq-scripts",
+  "private": true,
+  "description": "Repository tooling for EnvelopeQ (impact map check).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}
