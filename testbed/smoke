@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Testbed smoke test: a plaintext request through the gateway must be caught by the canary
+# check. Also checks the control case (a canary never sent is not found) and that bodies
+# stay off the gateway's stdout. Never prints the body log or container logs.
+# Needs Docker with compose v2, node and curl.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+export MSYS_NO_PATHCONV=1 # Git Bash on Windows: keep container paths as written
+compose() { docker compose -f compose.yaml "$@"; }
+trap 'compose down --timeout 5 >/dev/null 2>&1 || true' EXIT
+
+compose up --wait --quiet-pull
+canary="$(node canary/new-canary.mjs)"
+unsent="$(node canary/new-canary.mjs)"
+curl -fsS -H 'content-type: text/plain' --data "plaintext $canary" \
+  http://127.0.0.1:8080/echo >/dev/null
+bodies="$(compose exec -T gateway cat /var/log/gateway/bodies.jsonl)"
+stdout="$(compose logs --no-log-prefix gateway)"
+
+# expect <exit code> <label> <canary> <text>: run canary-check on the text.
+expect() {
+  local rc=0
+  node canary/canary-check.mjs "$3" <<<"$4" >/dev/null || rc=$?
+  if ((rc != $1)); then echo "smoke: FAIL $2 (canary-check exit $rc, want $1)" >&2; exit 1; fi
+  echo "smoke: ok   $2"
+}
+expect 1 "plaintext request caught in the body log" "$canary" "$bodies"
+expect 0 "canary never sent is not found" "$unsent" "$bodies"
+expect 0 "gateway stdout carries no body" "$canary" "$stdout"

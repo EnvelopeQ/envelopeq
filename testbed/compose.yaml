@@ -1,0 +1,34 @@
+# Testbed: gateway (logs full bodies to a file in its container) in front of a stub server.
+# Only the gateway port is published, on 127.0.0.1. Run it with testbed/smoke.
+name: envelopeq-testbed
+
+x-node: &node
+  image: node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+  user: node
+  read_only: true
+
+services:
+  gateway:
+    <<: *node
+    command: [node, /app/gateway.mjs]
+    volumes: [./gateway:/app:ro]
+    # Body log in memory, gone at `down`, never on the host.
+    tmpfs: [/var/log/gateway]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      stub-server: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  stub-server:
+    <<: *node
+    command: [node, /app/server.mjs]
+    volumes: [./stub-server:/app:ro]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8081/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
