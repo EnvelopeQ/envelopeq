@@ -1,7 +1,8 @@
 # 0002 - Signed key manifest, policy and error codes
 
 Status: proposed (accepted when both maintainers approve the PR that adds it)
-Issue: #8 (T1.2). Spec: `spec/02-manifest-policy.md`. Builds on ADR 0001.
+Issue: #8 (T1.2). Spec: `spec/02-manifest-policy.md`. Builds on ADR 0001 and refines one
+point of it: key IDs are derived (D4), not opaque.
 
 ## Context
 
@@ -55,10 +56,13 @@ key plus an ML-DSA-65 public key. The payload names its signer with `signer_id`,
 both keys. To rotate a signer, the operator ships an app version that trusts the new
 signer, then starts signing with it.
 
-**D4 - Derived key IDs.**
-`key_id = SHA-256("envelopeq key" || 0x00 || suite || public_key)[0..16]`. The client checks
-every key ID in a manifest, and so does the server for its own keys. One key cannot appear
-under two IDs, and an ID cannot point to the wrong key.
+**D4 - Derived key IDs, bound to the service.**
+`key_id = SHA-256("envelopeq key" || 0x00 || lp(service) || suite || public_key)[0..16]`.
+The client checks every key ID in a manifest, and so does the server for its own keys.
+One key cannot appear under two IDs in one service, and an ID cannot point to the wrong
+key. The server accepts a key only for the service whose manifest lists it. An envelope
+sealed for service A is therefore rejected by service B (E310), even when both services
+are behind one gateway and share a key pair.
 
 **D5 - Serial, expiry, per-key validity.**
 - The payload carries `serial`, `issued_at` and `expires_at`. Each key carries `not_before`
@@ -66,11 +70,19 @@ under two IDs, and an ID cannot point to the wrong key.
 - The client rejects:
   - a manifest that is not valid now;
   - a manifest older than one it has already accepted (lower `serial`, or the same
-    `serial` with different bytes);
+    `serial` with a different payload);
+  - a manifest issued earlier than the stored one by more than the skew, so that a clock
+    set back cannot revive an expired manifest;
   - a manifest whose lifetime is longer than the policy allows.
 - The allowed clock skew is one constant, 300 seconds. T1.3 reuses it.
-- The client seals to the newest key that is valid now. The server keeps accepting a key
-  for as long as an unexpired manifest it published lists that key.
+- The client keeps the serial and `issued_at` across restarts. If the stored manifest's
+  signer is no longer configured, the client drops the stored state, so a removed signer
+  cannot block it with a very high serial.
+- The client seals to the newest key that is valid now. The server accepts a key only
+  while an unexpired manifest of that service lists it, and may stop earlier for a key the
+  operator has revoked.
+- If the client cannot get, verify or use a manifest, the call fails. The client never
+  sends the body unsealed.
 
 **D6 - SDK floor intersected with a manifest policy.**
 - Every SDK has a built-in floor: the allowed suites, the minimum format version, the
@@ -86,8 +98,11 @@ under two IDs, and an ID cannot point to the wrong key.
 - A failure before the request is opened gets `Content-Type: application/problem+json`,
   with the body `{"status":<n>,"code":"<Exxx>"}` and nothing else.
 - The client treats this response as unauthenticated. It reports the server code but never
-  acts on it. The one exception is "key ID unknown", which leads to at most one manifest
-  refetch and one retry, as long as the request has had no side effect.
+  acts on it, and never resends the request by itself.
+- After "key ID unknown" (E310), the client may fetch the manifest again for later
+  requests, at most once a minute.
+- A response sealed with a fresh random nonce cannot be produced when the server's random
+  source fails, so that one failure after the open is also sent this way (E204, 500).
 
 **D8 - Error codes.**
 - `E2xx` is crypto: E201 to E204.
@@ -145,11 +160,16 @@ services therefore cannot move a manifest from one to the other.
 - *Manifest policy only.* A forged or misconfigured manifest could then allow anything the
   SDK can do. Rejected; the floor is not negotiable.
 - *Reject a manifest that loosens the floor.* Rejected, because a stricter floor in a newer
-  SDK would break every manifest that is already published.
+  SDK would break every manifest that is already published. A weaker field is ignored, so
+  the weaker option is never used. That meets the security checklist's downgrade rule.
 
 **D7**
-- *A custom `application/envelopeq-error` media type.* Every framework already produces
-  problem details, and no extra parser is needed. Rejected.
+- *A custom `application/envelopeq-error` media type.* RFC 9457 is a standard, and every
+  framework can write it. Integrations write the exact two-member body themselves,
+  because default writers add members such as `instance`. Rejected.
+- *Resend the request automatically after E310, once.* An attacker on the path can answer
+  a request that the server has already processed with a forged E310. A request that is
+  sealed again looks new to replay protection, so it would run twice. Rejected.
 - *An encrypted error response.* Before step 7 of the open, no response key exists.
   Not possible.
 
@@ -160,18 +180,24 @@ services therefore cannot move a manifest from one to the other.
 **D9**
 - *No service binding.* Fine with one signer per service, but nothing in the format would
   enforce that. Rejected; the cost is one short field.
+- *Bind the service in the envelope's HPKE `info` (chapter 1).* That is the strongest
+  binding, but it changes the envelope format of ADR 0001. Binding the service in the key ID
+  and accepting keys per service has the same effect. Not chosen.
 
 ## Consequences
 
-- A manifest is at most 64 KiB. With one X-Wing key it is 4 690 bytes: the key takes
-  1 256 bytes and the two signatures take 3 373.
+- A manifest is at most 64 KiB. With one X-Wing key it is at least 4 690 bytes: the key
+  takes 1 256 bytes and the two signatures take 3 373.
 - The server must keep the private key for every key listed in a manifest that it has
-  published and that has not expired, plus the clock skew.
+  published and that has not expired, plus the clock skew. Its configuration names those
+  manifests per service.
+- A request is never sent twice by the SDK. An application that wants a retry after an
+  error response makes it itself and decides whether the request is safe to repeat.
 - A client accepts an old manifest for at most its lifetime, which is at most 30 days in
   the v1 floor. Shorter lifetimes limit a freeze attack and need a signer that re-signs
   more often.
-- The client must store the highest `serial` it has accepted, with the manifest, per
-  service.
+- The client must store the highest `serial` it has accepted and its `issued_at`, with the
+  manifest, per service, and keep them across restarts.
 - The manifest URL is always configured in v1. There is no default well-known path; T3.3
   may propose one.
 - Codes `E201`-`E204` and `E301`-`E313` are fixed. A binding maps each to its own error
@@ -185,5 +211,7 @@ services therefore cannot move a manifest from one to the other.
 There is no published manifest or client yet, so nothing breaks. The manifest has its own
 version byte (`0x01`). A change to its layout, the signature scheme or the signed prefix
 needs a new manifest version and a new ADR. The envelope format (ADR 0001) is unchanged.
-Chapter 1 only replaces its forward references to T1.2 with the sections of chapter 2, and
-the client also checks the maximum envelope size before it seals (E102).
+Chapter 1 changes in three ways:
+- its forward references to T1.2 become sections of chapter 2;
+- the client also checks the maximum envelope size before it seals (E102);
+- `key_id` is described as derived (2.2) instead of opaque.

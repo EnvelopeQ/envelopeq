@@ -23,8 +23,9 @@ Device signatures, replay protection and the clock interface are in chapter 3 (T
 | `MAX_MANIFEST` | 65 536 bytes | Largest manifest a client accepts. |
 | `SIG_LEN` | 64 + 3309 = 3373 bytes | Length of `sig_ecdsa || sig_mldsa`. |
 
-Times are Unix seconds (UTC, leap seconds ignored), encoded as `encode(8, t)`. `now` is
-the current time from the client's or the server's clock.
+Times are Unix seconds (UTC, leap seconds ignored), encoded as `encode(8, t)`. Every time
+in a manifest MUST be below 2^63, so `t + SKEW` cannot overflow. `now` is the current time
+from the `Clock` interface (chapter 3).
 
 ## 2.2 Signers and IDs
 
@@ -36,20 +37,32 @@ A signer is a pair of public keys:
 
 ```
 signer_id = SHA-256("envelopeq signer" || encode(1, 0) || signer_ecdsa || signer_mldsa)[0..16]
-key_id    = SHA-256("envelopeq key" || encode(1, 0) || suite || public_key)[0..16]
+key_id    = SHA-256("envelopeq key" || encode(1, 0) || lp(service) || suite || public_key)[0..16]
 suite     = encode(2, kem_id) || encode(2, kdf_id) || encode(2, aead_id)   -- 6 bytes
 ```
 
 `[0..16]` is the first 16 bytes. `public_key` is the server's KEM public key in the
-encoding of its KEM (1216 bytes for X-Wing). A client is configured with one service
-identifier and one or more signers. It computes each signer's `signer_id` from the keys.
+encoding of its KEM (1216 bytes for X-Wing). `service` is the service identifier of the
+manifest (2.3.1), so one public key gets a different `key_id` in each service.
+
+A client is configured with one service identifier and one or more signers. It checks each
+signer once, before it verifies any manifest:
+- the ECDSA key is a valid P-256 point that is not the identity (SP 800-56A rev. 3,
+  5.6.2.3.3);
+- the ML-DSA key is 1952 bytes.
+
+A signer that fails these checks is a configuration error. The client computes each
+signer's `signer_id` from the keys.
+
+Signer keys MUST NOT be used for any other purpose.
 
 ## 2.3 Manifest
 
 ### 2.3.1 Layout
 
-The manifest is served with `Content-Type: application/envelopeq-manifest`. Its URL is
-part of the client configuration; version 1 defines no default path.
+The manifest is served with `Content-Type: application/envelopeq-manifest`. The client
+does not rely on that header; the signatures decide. The manifest URL is part of the
+client configuration; version 1 defines no default path.
 
 ```
 manifest  = payload || sig_ecdsa || sig_mldsa
@@ -93,16 +106,19 @@ sig_mldsa = ML-DSA-65.Sign(signer's ML-DSA key, tbs, ctx = "envelopeq manifest")
 - `sig_mldsa` is pure ML-DSA (FIPS 204 section 5.2) with the 18-byte context string above.
   It is not HashML-DSA.
 - Both signatures are over the same `tbs`. A manifest is valid only if both verify.
+- ECDSA signatures are malleable: `(r, s)` and `(r, n - s)` both verify. No state may be
+  keyed on signature bytes; step 8 of 2.3.3 compares payloads.
 
 ### 2.3.3 Verification (client)
 
-The client MUST check, in this order, and stop at the first failure. It MUST NOT use any
-field of the payload before step 3 succeeds, except `signer_id`.
+The client MUST check, in this order, and stop at the first failure. Before step 3
+succeeds, it MUST NOT use any field of the payload except the version byte and
+`signer_id`.
 
 1. The body is at most `MAX_MANIFEST` bytes and at least `17 + SIG_LEN` bytes, and its
    first byte is `0x01` (E301). The check is made before the whole body is read into
    memory.
-2. `signer_id` (bytes 1 to 16) equals the ID of a configured signer (E302).
+2. `signer_id` (`body[1..17]`) equals the ID of a configured signer (E302).
 3. Split the body: `sig_mldsa` is the last 3309 bytes, `sig_ecdsa` the 64 bytes before
    them, and `payload` the rest. Both signatures verify over `tbs` with that signer's
    keys (E303).
@@ -110,22 +126,34 @@ field of the payload before step 3 succeeds, except `signer_id`.
    - every count and length is within its bounds;
    - the payload has no bytes left over;
    - `expires_at > issued_at`;
+   - `issued_at`, `expires_at`, `not_before` and `not_after` are below 2^63;
    - for every key, `not_after > not_before`;
-   - no two keys have the same `key_id`.
-
-   For a suite defined in 1.2, the public key MUST have that KEM's length.
+   - no two keys have the same `key_id`;
+   - for a suite defined in 1.2, the public key has that KEM's length.
 5. `service` equals the configured service identifier (E309).
-6. `issued_at <= now + SKEW` and `now <= expires_at + SKEW` (E304).
+6. `issued_at <= now + SKEW` and `now <= expires_at + SKEW`. If the client has stored a
+   manifest for this service, also `now + SKEW >= stored_issued_at`, so that a
+   clock set back cannot revive a manifest that has expired (E304).
 7. `expires_at - issued_at` is at most the effective `max_lifetime` (2.4.2) (E306).
 8. If the client has already accepted a manifest for this service (E305), the new one
    needs either:
    - a `serial` higher than the stored one; or
    - an equal `serial` and a byte-identical payload.
-9. Every key's `key_id` equals the `key_id` computed from its suite and public key as in
-   2.2 (E307).
+9. Every key's `key_id` equals the `key_id` computed from `service`, its suite and its
+   public key as in 2.2 (E307).
 
-After step 9 the client stores the manifest and its `serial` for the service, replacing
-any older one. A key whose suite is not defined in 1.2 is not an error. The client ignores
+After step 9 the client stores the manifest, its `serial` and its `issued_at` for the
+service, replacing any older one.
+- The client MUST keep them across restarts wherever the platform has persistent storage.
+  A client without it is open to rollback after each restart, within the manifest
+  lifetime.
+- `serial` counts per service, across signers. An operator who changes signer continues
+  the serial.
+- If the `signer_id` of the stored manifest is no longer a configured signer (the app
+  removed it in an update), the client deletes the stored state for the service. A
+  removed signer therefore cannot block the client with a very high `serial`.
+
+A key whose suite is not defined in 1.2 is not an error. The client ignores
 that key when it chooses a key (2.3.4), so later suites can be added without breaking
 older clients.
 
@@ -138,7 +166,10 @@ A key is usable when:
 
 The client seals to the usable key with the greatest `not_before`. If two keys tie, it
 takes the one that comes first in the manifest. If no key is usable, sealing fails with
-E308.
+E308. That includes a manifest whose `min_version` is above the SDK's format version.
+
+Failing closed: if the client cannot obtain, verify or use a manifest, or sealing fails,
+the call fails with its code. The client MUST NOT send the request without an envelope.
 
 The client MUST verify the manifest again (2.3.3, steps 6 and 7) before every seal. A
 cached manifest that has expired is not used. It SHOULD fetch a new manifest before the
@@ -146,9 +177,18 @@ cached one expires.
 
 ### 2.3.5 Server keys
 
-The server MUST accept a request to any key that is listed in a manifest it has published
-whose `expires_at + SKEW` has not passed, and to no other key. It checks the `key_id` of
-its own keys as in 2.2 when it loads them, and refuses to start if one does not match.
+The server's configuration lists the manifests it has published for each service it
+serves, and the private keys for them.
+
+- **Which keys it accepts.** For a request to a service, the server MUST NOT accept a key
+  unless it is listed in a manifest of that service whose `expires_at + SKEW` has not
+  passed.
+- **Revoking a key.** The server MAY stop accepting a listed key that the operator has
+  revoked, for example after a compromise (E310). Clients then fetch a newer manifest
+  (2.6.2).
+- **Checks when it loads keys.** The server refuses to start, with no error code (this is
+  a configuration error), if a key's `key_id` does not match the key as in 2.2, or if two
+  keys of one service have the same `key_id`.
 
 ## 2.4 Policy
 
@@ -229,34 +269,45 @@ Content-Type: application/problem+json
 
 - `status` is the HTTP status code of the response.
 - `code` is the error code as a string, for example `"E105"`.
-- The body has no other members and no whitespace. It MUST NOT contain any part of the
-  request.
+- The body is exactly these two members, in this order, with no whitespace. It MUST NOT
+  contain any part of the request. Integrations MUST write it themselves and not use the
+  framework's default problem details writer, which adds members such as `instance` or
+  `traceId`.
+- `Content-Type` has no parameters.
 
 | Code | HTTP status |
 | --- | --- |
 | E101 | 415 |
 | E102 | 413 |
+| E204 | 500 |
 | every other code | 400 |
 
-Failures after step 7 are answered with a response envelope (1.4.1). Replay failures are
-handled in chapter 3.
+Failures after step 7 are answered with a response envelope (1.4.1). There is one
+exception: if the secure random source fails while the server seals the response, there
+is no `response_nonce`. The server then sends this error response with E204 and status
+500. Replay failures are handled in chapter 3.
 
 ### 2.6.2 Client
 
 The response is not authenticated; anyone on the path can produce it.
 
-1. A response whose `Content-Type` is `application/problem+json` is an error response. The
-   client fails with E313 and reports the server code with it, if:
+1. A response whose media type is `application/problem+json` is an error response. The
+   type and subtype are compared case-insensitively and parameters are ignored (RFC 9110,
+   8.3.1). The client reads at most 1025 bytes of the body. It fails with E313 and reports
+   the server code with it, marked as unauthenticated, if:
    - the body is at most 1024 bytes;
-   - the body is a JSON object;
-   - its `code` matches `E[1-4][0-9][0-9]`.
+   - the body is a JSON object with exactly one `code` member;
+   - the value of `code` is a string that is exactly `E`, a digit from 1 to 4 and two
+     more digits.
 
    Otherwise it fails with E313 without a server code.
-2. The client MUST NOT change its manifest, its key or its policy because of an error
-   response. The one exception: on server code E310 it MAY fetch the manifest once, verify
-   it (2.3.3), and send the request once more, sealed again. A second E310 for the same
-   request is returned to the caller.
-3. A response with any other content type that is not `application/envelopeq-response` is
+2. The client MUST NOT send the request again by itself. An attacker on the path can
+   forge an error response for a request the server has already processed, and a request
+   that is sealed again cannot be linked to the first one.
+3. The client MUST NOT change its key or its policy because of an error response. The one
+   exception: after server code E310, it MAY fetch the manifest again for later requests,
+   at most once every 60 seconds per service. A fetched manifest is verified as in 2.3.3.
+4. A response with any other content type that is not `application/envelopeq-response` is
    E108 (1.4.4).
 
 ## 2.7 Error codes
@@ -279,7 +330,7 @@ seals (2.4.2) and by the server (1.3.5).
 | E201 | server | Request open failed (KEM or AEAD; one code for both). |
 | E202 | client | Response open failed. |
 | E203 | client | Seal failed: the server public key is not valid for its KEM. |
-| E204 | both | The secure random source failed. |
+| E204 | both | The secure random source failed (server: 2.6.1). |
 | E301 | client | Manifest malformed: size, version or layout (2.3.3 steps 1 and 4). |
 | E302 | client | Manifest signer is not a configured signer. |
 | E303 | client | A manifest signature does not verify. |
@@ -287,7 +338,7 @@ seals (2.4.2) and by the server (1.3.5).
 | E305 | client | Manifest rollback: lower `serial`, or equal `serial` with a different payload. |
 | E306 | client | Manifest lifetime exceeds the effective `max_lifetime`. |
 | E307 | client | A `key_id` does not match its key. |
-| E308 | client | No usable key in the manifest (2.3.4). |
+| E308 | client | No usable key in the manifest, including a `min_version` above the SDK's format version (2.3.4). |
 | E309 | client | Manifest `service` does not match the configured service. |
 | E310 | server | Unknown `key_id`. |
 | E311 | server | Suite IDs in `hdr` do not match the key's suite. |

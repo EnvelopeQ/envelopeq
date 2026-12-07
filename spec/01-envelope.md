@@ -45,7 +45,7 @@ The request body is the envelope:
 envelope = hdr || enc || ct
 
 hdr = encode(1, version)    -- 0x01
-   || key_id                -- 16 bytes, opaque, assigned by the manifest
+   || key_id                -- 16 bytes, derived from the key (2.2)
    || encode(2, kem_id)
    || encode(2, kdf_id)
    || encode(2, aead_id)    -- hdr is 23 bytes
