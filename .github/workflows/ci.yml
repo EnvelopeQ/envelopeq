@@ -85,7 +85,7 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.jobs), 'testbed')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # No secrets and no artifact upload: the gateway logs bodies (testbed/README.md).
+    # No secret access and no artifact upload: the gateway logs bodies (testbed/README.md).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

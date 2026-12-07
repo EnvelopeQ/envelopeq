@@ -98,5 +98,8 @@ test("ci.yml testbed job uploads no artifacts and uses no secrets", () => {
   const job = ci.match(/^ {2}testbed:\n(?:(?: {4}.*)?\n)+/m);
   assert.ok(job, "ci.yml has a testbed job");
   assert.ok(!job[0].includes("upload-artifact"));
-  assert.ok(!job[0].includes("secrets."));
+  assert.ok(!/\bsecrets\b/.test(job[0]));
+  // The job inherits a workflow-level env.
+  const env = ci.match(/^env:\n(?:(?: .*)?\n)*/m);
+  assert.ok(!env || !/\bsecrets\b/.test(env[0]));
 });

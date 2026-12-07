@@ -8,15 +8,16 @@ import http from "node:http";
 import zlib from "node:zlib";
 
 const PORT = 8080;
-const UPSTREAM = new URL(process.env.UPSTREAM ?? "http://stub-server:8081");
+const UPSTREAM = { host: "stub-server", port: 8081 };
 const LOG_FILE = "/var/log/gateway/bodies.jsonl";
-const DECODE = { gzip: zlib.gunzipSync, br: zlib.brotliDecompressSync, deflate: zlib.inflateSync };
+const DECODE = { gzip: zlib.gunzipSync, "x-gzip": zlib.gunzipSync, br: zlib.brotliDecompressSync, deflate: zlib.inflateSync };
 
 // Decoded for logging only (a compressed plaintext would hide the canary); forwarded as received.
 function plain(buf, headers) {
-  const dec = DECODE[headers["content-encoding"]];
+  const coding = String(headers["content-encoding"] ?? "").trim().toLowerCase(); // case-insensitive (RFC 9110)
+  if (!Object.hasOwn(DECODE, coding)) return buf;
   try {
-    return dec ? dec(buf) : buf;
+    return DECODE[coding](buf);
   } catch {
     return buf; // logged as received; the check still sees the raw bytes
   }
@@ -24,10 +25,9 @@ function plain(buf, headers) {
 
 function log(entry, buf, headers) {
   const bytes = plain(buf, headers);
-  const text = new TextDecoder("utf-8", { fatal: true });
   let body, bodyEncoding;
   try {
-    body = text.decode(bytes);
+    body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     bodyEncoding = "utf8";
   } catch {
     body = bytes.toString("base64");
@@ -42,24 +42,33 @@ async function read(stream) {
   return Buffer.concat(chunks);
 }
 
+// Errors carry only a code, never a body.
+function fail(res, e) {
+  console.error(`gateway: error ${e.code ?? e.name}`);
+  if (res.headersSent) res.destroy();
+  else res.writeHead(502).end();
+}
+
 http
   .createServer(async (req, res) => {
-    if (req.method === "GET" && req.url === "/healthz") return res.end("ok");
-    const reqBody = await read(req);
-    const entry = { method: req.method, path: req.url };
-    log({ dir: "request", ...entry }, reqBody, req.headers);
-    const up = http.request(
-      { host: UPSTREAM.hostname, port: UPSTREAM.port, method: req.method, path: req.url, headers: req.headers },
-      async (upRes) => {
-        const resBody = await read(upRes);
-        log({ dir: "response", ...entry, status: upRes.statusCode }, resBody, upRes.headers);
-        res.writeHead(upRes.statusCode, upRes.headers).end(resBody);
-      },
-    );
-    up.on("error", (e) => {
-      console.error(`gateway: upstream error ${e.code ?? "unknown"}`);
-      res.writeHead(502).end();
-    });
-    up.end(reqBody);
+    try {
+      if (req.method === "GET" && req.url === "/healthz") return res.end("ok");
+      const reqBody = await read(req);
+      const entry = { method: req.method, path: req.url };
+      log({ dir: "request", ...entry }, reqBody, req.headers);
+      const up = http.request({ ...UPSTREAM, method: req.method, path: req.url, headers: req.headers }, async (upRes) => {
+        try {
+          const resBody = await read(upRes);
+          log({ dir: "response", ...entry, status: upRes.statusCode }, resBody, upRes.headers);
+          res.writeHead(upRes.statusCode, upRes.headers).end(resBody);
+        } catch (e) {
+          fail(res, e);
+        }
+      });
+      up.on("error", (e) => fail(res, e));
+      up.end(reqBody);
+    } catch (e) {
+      fail(res, e);
+    }
   })
-  .listen(PORT, () => console.log(`gateway: listening on ${PORT}, upstream ${UPSTREAM.host}`));
+  .listen(PORT, () => console.log(`gateway: listening on ${PORT}, upstream ${UPSTREAM.host}:${UPSTREAM.port}`));

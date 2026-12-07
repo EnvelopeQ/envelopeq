@@ -12,10 +12,17 @@ trap 'compose down --timeout 5 >/dev/null 2>&1 || true' EXIT
 
 compose up --wait --quiet-pull
 canary="$(node canary/new-canary.mjs)"
+zipped="$(node canary/new-canary.mjs)"
 unsent="$(node canary/new-canary.mjs)"
 curl -fsS -H 'content-type: text/plain' --data "plaintext $canary" \
   http://127.0.0.1:8080/echo >/dev/null
+printf 'plaintext %s' "$zipped" | gzip |
+  curl -fsS -o - -H 'content-type: text/plain' -H 'content-encoding: gzip' --data-binary @- \
+    http://127.0.0.1:8080/echo >/dev/null
 bodies="$(compose exec -T gateway cat /var/log/gateway/bodies.jsonl)"
+# Per direction: the stub echoes, so a hit in one direction must not hide a miss in the other.
+requests="$(grep -F '"dir":"request"' <<<"$bodies" || true)"
+responses="$(grep -F '"dir":"response"' <<<"$bodies" || true)"
 stdout="$(compose logs --no-log-prefix gateway)"
 
 # expect <exit code> <label> <canary> <text>: run canary-check on the text.
@@ -25,6 +32,8 @@ expect() {
   if ((rc != $1)); then echo "smoke: FAIL $2 (canary-check exit $rc, want $1)" >&2; exit 1; fi
   echo "smoke: ok   $2"
 }
-expect 1 "plaintext request caught in the body log" "$canary" "$bodies"
+expect 1 "plaintext request caught in the body log" "$canary" "$requests"
+expect 1 "plaintext response caught in the body log" "$canary" "$responses"
+expect 1 "gzip request decoded and caught" "$zipped" "$requests"
 expect 0 "canary never sent is not found" "$unsent" "$bodies"
 expect 0 "gateway stdout carries no body" "$canary" "$stdout"
