@@ -60,6 +60,12 @@ jobs:
       npm ci --prefix scripts &&
       npm test --prefix scripts &&
       scripts/impact-check
+  testbed:
+    paths: [testbed/**]
+    run: >-
+      shellcheck testbed/smoke &&
+      node --test "testbed/test/*.test.mjs" &&
+      testbed/smoke
 
 features:
   - id: F00-repo
@@ -116,6 +122,9 @@ features:
       - "examples/**"
 
   - id: F96-testbed
-    description: End-to-end testbed (placeholder)
+    description: End-to-end testbed - body-logging gateway, stub server, canary check
     paths:
       - "testbed/**"
+    tests:
+      - 'node --test "testbed/test/*.test.mjs"'
+      - "testbed/smoke"
