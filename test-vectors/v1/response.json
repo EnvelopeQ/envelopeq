@@ -1,0 +1,196 @@
+{
+  "group": "response",
+  "request": {
+    "enc": "12b8ff2b7c8b2f5dc8ebcc6425e87a1ba86f9f704eb7f9fb5d4a04c61b809328c78e2431366f2a629cddaaa436aada3c40d2aa0275b5acd3f55a913b0a60188ee06519121f733c698699c9a53155edfa963829009ab3b9b0ceb28d2e4d139c9beea6b14c3632cedfb4b1b9f9cba3b90980e196edde51174d07d25c1f8702af382010fd67f0bed08971c1189137be934bcccdcd0580237e85d2d2ec2b3834adca278b38b04aa14fefc244888cd42bf18777aec64279316424ab1927807f1edc4e2a12f9951d9528c66246a307e41d622193b307ced596eb69c5cd1484dfef7eb146f439a5d77266902992d28c5d37b25a5cd158709b7a6156daecf1f19cb712694ad9905e3456fad1b1b1fb06f1a11477f50999269964ffb62087158302f319d7e98a42d412d4a94c96905eaa683e301e176c37ecb543181982fe7ebd9792e239d1e4d4293913e30bcef6051eab6651199a4d159b0b01f78b17f181c00212650bc7242061af202c6c23124ae0a18b878b217842732652ee7e78a4735d56b84db5ab9e6c0ef9d1c4d3a9d79abcfb18e398449c79935e54613c2e275aa88b007fc128b89998352f32153a5e8c832a938fc5516bc70445ebdeedc0c2fc9e39c53fe666faab58e50dc4b82d4d6bac691d2b5444f3715ba6e71ac8a49714e3762ffed3663911de00172276f0ad71b9b4f58c076b936b9be2aa4035cd2c675d7b3518663c9fda2023f5cc03c64d2a7ecdcc6710a0f72cc4ee9572f974fcb37cdacf9bc57e24bf33cff4df6f9454ea89a9ce0c54bb5696023915c59a6f199482ca335c216ad965bdeca31570da241073960ffd07421ffcf3e49384fd4524fde223b0455f6d1115c8375234e0c71f236a470b518f262cff32efeb02d0dc10ec9d0c8ff1cbb8df239025fde37ea8f203b62ec5e2f00f3297ab61c906b9f8082f46dac6a288e493dd02fcad00b6c73dcc9c28a13827dcce4d48b1b8f0995545508f53fe0250fc3dd316a314d415df9d8ad752068e0041913ea91ebfe937b567cbcfad8e3d2ad064e007a9882b63afc934b063aad085be942bb208f1c49dc95c0134e9dc16870ca51063cf138395b2648bf784de9d5aa6ea7c50484db6c21fbb2f953d70b001e1c075a607e7809b120f9f053972e897e5c799bfe7ccc521c32da88aab61dcc710bc2361afefb2c441e777c9f5d588b30de8d9f4b063283c3ac835c025a124cbd646b7e326892b930ff2c2096ff19d33e130b607381ee49808a53435618aadb184c571a2523250b61ebf20e189f4343cacc23a4745dd877895e69312c7c3fb6327b0789d8c02a4a83b8f262debd28ed3b4e2ea1a1f7d59aa91571dd6777e0f5d426731755f9e352d78f5c4f67971ef1b1e965960f657178de71cd6d2e3191724f45698b9e488b454d114058f20919421beca553f8e4d8245828b37bd67fbe72b95a4fcf8e2e2995d236f20088c73c8db8ab9c9e83858a8175f44d60c9328ef7f2b0a2e4e3bdaa5617480fc3257998f9fef53debc303015799e17a2243ef7c73045518cd946ed2caf0f1240c05d6ae726c28227af03d791b226778fb25077a44e",
+    "id": "request-ok",
+    "secret": "5bff7fdafa53b75d997adef3c2078a27c7bb92a36da9ca9c0af15b63307e7a16"
+  },
+  "vectors": [
+    {
+      "body": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed290",
+      "content_type": "application/envelopeq-response",
+      "description": "JSON body, status 200.",
+      "envelopeq_content_type": "application/json",
+      "expected": {
+        "plaintext": "7b226964223a2274785f31222c22737461747573223a226163636570746564227d"
+      },
+      "id": "response-ok",
+      "seal": {
+        "aad": "00c800106170706c69636174696f6e2f6a736f6e",
+        "aead_key": "f53896a0080656e690f68164c432ed246e7cdca17785c2a2b216312bdfd8feda",
+        "aead_nonce": "575f8141bee907654c59bf96",
+        "plaintext": "7b226964223a2274785f31222c22737461747573223a226163636570746564227d",
+        "response_nonce": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f73"
+      },
+      "status": 200
+    },
+    {
+      "body": "3b50a5a3fc650c246e13ca33da22bb46f25ca3ae6e7845d651f160bfc0674554d4785f07a93b8071556d222eacfadc9e",
+      "content_type": "application/envelopeq-response",
+      "description": "Status 404, empty plaintext, no EnvelopeQ-Content-Type: the smallest body (48 bytes).",
+      "envelopeq_content_type": null,
+      "expected": {
+        "plaintext": ""
+      },
+      "id": "response-ok-empty",
+      "seal": {
+        "aad": "01940000",
+        "aead_key": "88db9f23db0e5a0d673793fb7f76707431d40ae55993d0bbfd1b7229dab7ee0e",
+        "aead_nonce": "f739c3020bf28d3a1595419b",
+        "plaintext": "",
+        "response_nonce": "3b50a5a3fc650c246e13ca33da22bb46f25ca3ae6e7845d651f160bfc0674554"
+      },
+      "status": 404
+    },
+    {
+      "body": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed290",
+      "content_type": "text/html",
+      "description": "Content-Type is neither envelopeq-response nor problem+json.",
+      "envelopeq_content_type": "application/json",
+      "expected": {
+        "error": "E108"
+      },
+      "id": "response-e108-content-type",
+      "seal": null,
+      "status": 200
+    },
+    {
+      "body": "7b22737461747573223a3430302c22636f6465223a2245323031227d",
+      "content_type": "application/problem+json",
+      "description": "Unencrypted error response with a server code.",
+      "envelopeq_content_type": null,
+      "expected": {
+        "error": "E313",
+        "server_code": "E201"
+      },
+      "id": "response-e313-code",
+      "seal": null,
+      "status": 400
+    },
+    {
+      "body": "7b22737461747573223a3430302c22636f6465223a2245333130227d",
+      "content_type": "Application/Problem+JSON; charset=utf-8",
+      "description": "Media type compared case-insensitively, parameters ignored.",
+      "envelopeq_content_type": null,
+      "expected": {
+        "error": "E313",
+        "server_code": "E310"
+      },
+      "id": "response-e313-media-type",
+      "seal": null,
+      "status": 400
+    },
+    {
+      "body": "7b22737461747573223a3430302c22636f6465223a2245393939227d",
+      "content_type": "application/problem+json",
+      "description": "Code is not E, a digit from 1 to 4 and two more digits: no server code.",
+      "envelopeq_content_type": null,
+      "expected": {
+        "error": "E313",
+        "server_code": null
+      },
+      "id": "response-e313-bad-code",
+      "seal": null,
+      "status": 400
+    },
+    {
+      "body": "7b22737461747573223a3430302c22636f6465223a2245323031222c22706164223a2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d",
+      "content_type": "application/problem+json",
+      "description": "Body is longer than 1024 bytes: no server code.",
+      "envelopeq_content_type": null,
+      "expected": {
+        "error": "E313",
+        "server_code": null
+      },
+      "id": "response-e313-too-long",
+      "seal": null,
+      "status": 400
+    },
+    {
+      "body": "496e7465726e616c20536572766572204572726f72",
+      "content_type": "application/problem+json",
+      "description": "Body is not JSON: no server code.",
+      "envelopeq_content_type": null,
+      "expected": {
+        "error": "E313",
+        "server_code": null
+      },
+      "id": "response-e313-not-json",
+      "seal": null,
+      "status": 500
+    },
+    {
+      "body": "3b50a5a3fc650c246e13ca33da22bb46f25ca3ae6e7845d651f160bfc0674554d4785f07a93b8071556d222eacfadc",
+      "content_type": "application/envelopeq-response",
+      "description": "Body is one byte shorter than L + Nt (48).",
+      "envelopeq_content_type": "application/json",
+      "expected": {
+        "error": "E107"
+      },
+      "id": "response-e107-short",
+      "seal": null,
+      "status": 200
+    },
+    {
+      "body": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed290",
+      "content_type": "application/envelopeq-response",
+      "description": "EnvelopeQ-Content-Type is 257 bytes.",
+      "envelopeq_content_type": "application/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": {
+        "error": "E106"
+      },
+      "id": "response-e106-content-type",
+      "seal": null,
+      "status": 200
+    },
+    {
+      "body": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed291",
+      "content_type": "application/envelopeq-response",
+      "description": "Last ciphertext byte changed.",
+      "envelopeq_content_type": "application/json",
+      "expected": {
+        "error": "E202"
+      },
+      "id": "response-e202-ciphertext",
+      "seal": null,
+      "status": 200
+    },
+    {
+      "body": "e9a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed290",
+      "content_type": "application/envelopeq-response",
+      "description": "First byte of response_nonce changed.",
+      "envelopeq_content_type": "application/json",
+      "expected": {
+        "error": "E202"
+      },
+      "id": "response-e202-nonce",
+      "seal": null,
+      "status": 200
+    },
+    {
+      "body": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed290",
+      "content_type": "application/envelopeq-response",
+      "description": "Body of response-ok received with status 201.",
+      "envelopeq_content_type": "application/json",
+      "expected": {
+        "error": "E202"
+      },
+      "id": "response-e202-status",
+      "seal": null,
+      "status": 201
+    },
+    {
+      "body": "e8a7fcdc951c3a77a4eb403be4a26e08c291775deb4e0ce074d738f7c0044f734b1ae291724aac89401b94688e06657d4154be0f4867b4ce5e4bd4beef1b0c7abb9d1b09e1ed5c5d1928a498a6f22ed290",
+      "content_type": "application/envelopeq-response",
+      "description": "Body of response-ok received with another EnvelopeQ-Content-Type.",
+      "envelopeq_content_type": "text/plain",
+      "expected": {
+        "error": "E202"
+      },
+      "id": "response-e202-content-type",
+      "seal": null,
+      "status": 200
+    }
+  ],
+  "version": 1
+}

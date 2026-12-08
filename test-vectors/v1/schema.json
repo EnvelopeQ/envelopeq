@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EnvelopeQ test vectors, format version 1",
+  "description": "One file per group. Defined in spec/04-test-vectors.md. Byte strings are lowercase hex.",
+  "oneOf": [
+    { "$ref": "#/$defs/requestFile" },
+    { "$ref": "#/$defs/responseFile" },
+    { "$ref": "#/$defs/manifestFile" }
+  ],
+  "$defs": {
+    "hex": { "type": "string", "pattern": "^([0-9a-f]{2})*$" },
+    "hex16": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "suite": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+    "code": { "type": "string", "pattern": "^E[1-4][0-9]{2}$" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "time": { "type": "integer", "minimum": 0 },
+    "header": { "type": ["string", "null"], "description": "Header value, or null if the header is absent." },
+    "plaintextResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plaintext"],
+      "properties": { "plaintext": { "$ref": "#/$defs/hex" } }
+    },
+
+    "serverKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "suite", "private_key", "public_key"],
+      "properties": {
+        "key_id": { "$ref": "#/$defs/hex16" },
+        "suite": { "$ref": "#/$defs/suite" },
+        "private_key": { "$ref": "#/$defs/hex" },
+        "public_key": { "$ref": "#/$defs/hex" }
+      }
+    },
+    "requestFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "group", "service", "server", "vectors"],
+      "properties": {
+        "version": { "const": 1 },
+        "group": { "const": "request" },
+        "service": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "server": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["keys", "policy"],
+          "properties": {
+            "keys": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/serverKey" } },
+            "policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["suites", "min_version", "max_envelope_size"],
+              "properties": {
+                "suites": { "type": "array", "items": { "$ref": "#/$defs/suite" } },
+                "min_version": { "type": "integer", "minimum": 1, "maximum": 255 },
+                "max_envelope_size": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+              }
+            }
+          }
+        },
+        "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/requestVector" } }
+      }
+    },
+    "requestVector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "content_type", "method", "target", "envelopeq_content_type", "body", "seal", "expected"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "description": { "type": "string", "minLength": 1 },
+        "content_type": { "type": "string" },
+        "method": { "type": "string" },
+        "target": { "type": "string" },
+        "envelopeq_content_type": { "$ref": "#/$defs/header" },
+        "body": { "$ref": "#/$defs/hex" },
+        "seal": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["eseed", "plaintext", "info", "aad"],
+              "properties": {
+                "eseed": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+                "plaintext": { "$ref": "#/$defs/hex" },
+                "info": { "$ref": "#/$defs/hex" },
+                "aad": { "$ref": "#/$defs/hex" }
+              }
+            }
+          ]
+        },
+        "expected": {
+          "oneOf": [
+            { "$ref": "#/$defs/plaintextResult" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error", "status", "body"],
+              "properties": {
+                "error": { "$ref": "#/$defs/code" },
+                "status": { "type": "integer", "minimum": 400, "maximum": 599 },
+                "body": { "type": "string" }
+              }
+            }
+          ]
+        }
+      },
+      "if": { "properties": { "expected": { "required": ["plaintext"] } } },
+      "then": { "properties": { "seal": { "type": "object" } } },
+      "else": { "properties": { "seal": { "type": "null" } } }
+    },
+
+    "responseFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "group", "request", "vectors"],
+      "properties": {
+        "version": { "const": 1 },
+        "group": { "const": "response" },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "enc", "secret"],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "enc": { "$ref": "#/$defs/hex" },
+            "secret": { "$ref": "#/$defs/hex32" }
+          }
+        },
+        "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/responseVector" } }
+      }
+    },
+    "responseVector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "status", "content_type", "envelopeq_content_type", "body", "seal", "expected"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "description": { "type": "string", "minLength": 1 },
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "content_type": { "type": "string" },
+        "envelopeq_content_type": { "$ref": "#/$defs/header" },
+        "body": { "$ref": "#/$defs/hex" },
+        "seal": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["response_nonce", "plaintext", "aead_key", "aead_nonce", "aad"],
+              "properties": {
+                "response_nonce": { "$ref": "#/$defs/hex32" },
+                "plaintext": { "$ref": "#/$defs/hex" },
+                "aead_key": { "$ref": "#/$defs/hex32" },
+                "aead_nonce": { "type": "string", "pattern": "^[0-9a-f]{24}$" },
+                "aad": { "$ref": "#/$defs/hex" }
+              }
+            }
+          ]
+        },
+        "expected": {
+          "oneOf": [
+            { "$ref": "#/$defs/plaintextResult" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error", "server_code"],
+              "properties": {
+                "error": { "const": "E313" },
+                "server_code": { "oneOf": [{ "$ref": "#/$defs/code" }, { "type": "null" }] }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error"],
+              "properties": { "error": { "$ref": "#/$defs/code", "not": { "const": "E313" } } }
+            }
+          ]
+        }
+      },
+      "if": { "properties": { "expected": { "required": ["plaintext"] } } },
+      "then": { "properties": { "seal": { "type": "object" } } },
+      "else": { "properties": { "seal": { "type": "null" } } }
+    },
+
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signer_id", "ecdsa_private_key", "ecdsa_public_key", "mldsa_seed", "mldsa_public_key"],
+      "properties": {
+        "signer_id": { "$ref": "#/$defs/hex16" },
+        "ecdsa_private_key": { "$ref": "#/$defs/hex32" },
+        "ecdsa_public_key": { "type": "string", "pattern": "^04[0-9a-f]{128}$" },
+        "mldsa_seed": { "$ref": "#/$defs/hex32" },
+        "mldsa_public_key": { "type": "string", "pattern": "^[0-9a-f]{3904}$" }
+      }
+    },
+    "manifestFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "group", "service", "signers", "other_signers", "format_version", "vectors"],
+      "properties": {
+        "version": { "const": 1 },
+        "group": { "const": "manifest" },
+        "service": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "signers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/signer" } },
+        "other_signers": { "type": "array", "items": { "$ref": "#/$defs/signer" } },
+        "format_version": { "const": 1 },
+        "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/manifestVector" } }
+      }
+    },
+    "manifestVector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "now", "stored", "manifest", "expected"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "description": { "type": "string", "minLength": 1 },
+        "now": { "$ref": "#/$defs/time" },
+        "stored": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["serial", "issued_at", "payload"],
+              "properties": {
+                "serial": { "$ref": "#/$defs/time" },
+                "issued_at": { "$ref": "#/$defs/time" },
+                "payload": { "$ref": "#/$defs/hex" }
+              }
+            }
+          ]
+        },
+        "manifest": { "$ref": "#/$defs/hex" },
+        "expected": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key_id", "policy"],
+              "properties": {
+                "key_id": { "$ref": "#/$defs/hex16" },
+                "policy": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["suites", "min_version", "max_envelope_size", "max_lifetime"],
+                  "properties": {
+                    "suites": { "type": "array", "items": { "$ref": "#/$defs/suite" } },
+                    "min_version": { "type": "integer", "minimum": 1, "maximum": 255 },
+                    "max_envelope_size": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+                    "max_lifetime": { "type": "integer", "minimum": 1, "maximum": 2592000 }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error"],
+              "properties": { "error": { "$ref": "#/$defs/code" } }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

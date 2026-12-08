@@ -31,6 +31,3 @@ xcuserdata/
 *.p12
 *.jks
 *.keystore
-# Test vectors carry synthetic keys and must stay tracked.
-!test-vectors/**/*.pem
-!test-vectors/**/*.key
