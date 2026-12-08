@@ -164,8 +164,8 @@ services therefore cannot move a manifest from one to the other.
   SDK would break every manifest that is already published. A weaker field is ignored, so
   the weaker option is never used. That meets the security checklist's downgrade rule.
 - *A 7-day floor for `max_lifetime`.* The maintainers chose 30 days: a service that wants
-  the shorter window issues manifests that expire at most 7 days after `issued_at`, and can
-  set `max_lifetime` in them to enforce it (spec 2.4.2). Rejected.
+  the shorter window issues manifests that expire at most 7 days after `issued_at`. A
+  `max_lifetime` in a manifest only checks that same manifest (spec 2.3.3 step 7). Rejected.
 
 **D7**
 - *A custom `application/envelopeq-error` media type.* RFC 9457 is a standard, and every
