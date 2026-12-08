@@ -13,7 +13,8 @@ This chapter defines:
 - the unencrypted error response;
 - the crypto codes (`E2xx`) and the manifest and policy codes (`E3xx`).
 
-Device signatures, replay protection and the clock interface are in chapter 3 (T1.3, #9).
+Device signatures, replay protection and the clock interface are in chapter 3
+(`03-device-replay-clock.md`).
 
 ## 2.1 Constants
 
@@ -285,7 +286,7 @@ Content-Type: application/problem+json
 Failures after step 7 are answered with a response envelope (1.4.1). There is one
 exception: if the secure random source fails while the server seals the response, there
 is no `response_nonce`. The server then sends this error response with E204 and status
-500. Replay failures are handled in chapter 3.
+500. Failures of the checks after the open (3.5) get an encrypted error response (3.8).
 
 ### 2.6.2 Client
 
@@ -319,7 +320,7 @@ Ranges:
 | `E1xx` | Envelope format | 1.5 |
 | `E2xx` | Crypto | this section |
 | `E3xx` | Manifest and policy | this section |
-| `E4xx` | Device signatures, replay and time | chapter 3 (reserved) |
+| `E4xx` | Device signatures, replay and time | 3.9 |
 
 Codes are stable. A code is never reused or given a new meaning, and the same failure gets
 the same code in every language. E102 is checked by both sides: by the client before it
