@@ -4,8 +4,9 @@ Every review checks a change against this list. A "no" is a finding, unless the 
 why the item does not apply.
 
 - **No data in logs or errors.** No key, plaintext body or whole envelope reaches a log,
-  error message, panic message or telemetry, including in tests. Errors carry a code and a
-  short description, never data.
+  error message, panic message or telemetry, including in tests. In-language errors carry a
+  code and a short description, never data; the wire error response carries only `status`
+  and `code` (spec 2.6.1).
 - **Constant-time comparison** for secrets, tags and MACs (`subtle` in Rust); never `==`.
 - **Zeroize** keys and plaintext after use (`Zeroizing<...>` in Rust).
 - **Input bounds.** Every length, count and size from the network is checked before use;

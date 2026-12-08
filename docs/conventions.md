@@ -29,9 +29,11 @@ Anything a tool can check is checked in CI, not in review.
   No layer implements its own primitive.
 - `spec/` and `test-vectors/` are the source of truth. They change only in a dedicated
   spec PR (`feat(spec):`, `fix(spec):` or `docs(spec):`; `feat(spec)!:` when breaking)
-  approved by both maintainers. The reference implementation (`core/`) and the vector
-  generator change in the same PR; `ffi/`, bindings and integrations never do. A vector is
-  never changed to make a test pass.
+  approved by both maintainers. Besides `spec/` and `test-vectors/`, a spec PR may change
+  only the ADR in `docs/adr/`, `impact-map.yml`, the reference implementation (`core/`) and
+  the vector generator (location decided in T1.5, #11) when the spec change needs it, and
+  `ffi/` only as far as needed to keep it compiling. Bindings and integrations never change
+  in a spec PR. A vector is never changed to make a test pass.
 
 ## Per language
 
