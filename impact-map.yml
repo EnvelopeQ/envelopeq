@@ -66,6 +66,11 @@ jobs:
       shellcheck testbed/smoke &&
       node --test "testbed/test/*.test.mjs" &&
       testbed/smoke
+  android:
+    paths: [examples/android-demo-bank/**]
+    run: >-
+      cd examples/android-demo-bank &&
+      ./gradlew --no-daemon test lint checkReleaseCleartext ktlintCheck detekt
 
 features:
   - id: F00-repo
@@ -116,10 +121,17 @@ features:
       - "ffi/**"
     depends_on: [F12-core]
 
-  - id: F95-examples
-    description: Usage examples (placeholder)
+  - id: F90-android-demo-bank
+    description: Android demo-bank app over plain HTTP, without the SDK yet (T2.10)
     paths:
-      - "examples/**"
+      - "examples/android-demo-bank/**"
+    tests:
+      - "cd examples/android-demo-bank && ./gradlew test lint checkReleaseCleartext ktlintCheck detekt"
+
+  - id: F95-examples
+    description: Usage examples index; each example has its own feature
+    paths:
+      - "examples/README.md"
 
   - id: F96-testbed
     description: End-to-end testbed - body-logging gateway, stub server, canary check

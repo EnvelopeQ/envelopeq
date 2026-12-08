@@ -7,7 +7,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 817
 This chapter defines how a client encrypts an HTTP request body to a server key, what the
 encryption binds to, and how the server encrypts the response. Key IDs, the manifest that
 publishes server keys, the policy and the crypto, manifest and policy error codes are in
-chapter 2 (`02-manifest-policy.md`). Device signatures, replay protection and time are in T1.3 (#9).
+chapter 2 (`02-manifest-policy.md`). Device signatures, replay protection and time are in
+chapter 3 (`03-device-replay-clock.md`).
 
 ## 1.1 Notation
 
@@ -54,7 +55,9 @@ enc  -- Nenc bytes (1120 for X-Wing)
 ct   -- the rest of the body, at least Nt bytes
 ```
 
-The smallest valid version 1 envelope is 23 + 1120 + 16 = 1159 bytes (empty plaintext).
+The smallest version 1 envelope that passes the checks before the open is 23 + 1120 + 16 =
+1159 bytes. The plaintext always starts with the request header of 3.2, so an envelope
+that also passes the checks after the open is at least 1159 + 25 bytes.
 
 ### 1.3.2 HTTP message
 
@@ -95,7 +98,8 @@ client sent it. If it does not, `open` fails.
 ### 1.3.4 Seal (client)
 
 Input: the server public key `pkR` and its `key_id` and suite (from the verified manifest),
-the method, target, content type and plaintext body.
+the method, target, content type and request body. The plaintext is the request header
+of chapter 3 followed by the body (3.2); a signed request is sealed as in 3.3.1.
 
 ```
 hdr = encode(1, 0x01) || key_id || encode(2, kem_id) || encode(2, kdf_id) || encode(2, aead_id)
@@ -125,7 +129,8 @@ The server MUST check, in this order, and stop at the first failure:
 7. `ctx = SetupBaseR(enc, skR, info)` and `plaintext = ctx.Open(aad, ct)`. Any failure,
    in the KEM or in the AEAD, is E201 (2.5); the response does not say which step failed.
 
-Replay checks (T1.3) run after step 7 and before the request has any side effect.
+The checks of chapter 3 (3.5: request header, time, device signature, replay) run after
+step 7 and before the request has any side effect.
 
 A failure in steps 1 to 7 gets an unencrypted error response, because no response key
 exists yet. Its format is defined in 2.6. It MUST NOT contain any part of the
@@ -204,8 +209,8 @@ in 2.7.
 
 ## 1.6 Not in format version 1
 
-- Requests without a body (for example GET and HEAD) carry no envelope. How they are
-  protected is decided in T1.3 or a later version.
+- Requests without a body (for example GET and HEAD) carry no envelope, no device signature
+  and no replay protection. They are left to a later format version (ADR 0003, D9).
 - Streaming (chunked) encryption.
 - Binding the host (authority).
 - Hiding the plaintext content type from intermediaries.

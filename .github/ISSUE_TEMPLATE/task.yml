@@ -43,7 +43,7 @@ body:
         - [ ] Follows conventions, CI is green
         - [ ] New code has tests; a behaviour change has a test that fails without it
         - [ ] If core or format changed: conformance vectors pass in all bindings
-        - [ ] AI review run; every finding resolved or justified in the PR
+        - [ ] Automated review run; every finding resolved or justified in the PR
         - [ ] Public API has doc comments; user-visible change documented
         - [ ] `impact-map.yml` updated if a feature, path or test was added
         - [ ] Plan file marked done with a link to the PR
