@@ -2,6 +2,7 @@
 
 Every review checks a change against this list. A "no" is a finding, unless the PR explains
 why the item does not apply.
+The threats behind these items, and what is out of scope, are in `spec/04-threat-model.md`.
 
 - **No data in logs or errors.** No key, plaintext body or whole envelope reaches a log,
   error message, panic message or telemetry, including in tests. Errors carry a code only.
