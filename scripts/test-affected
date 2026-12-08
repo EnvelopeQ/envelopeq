@@ -72,16 +72,24 @@ touch_file testbed/smoke
 check "testbed file" "testbed" --base "$map_commit"
 reset
 
+touch_file examples/android-demo-bank/app/build.gradle.kts
+check "android app" "android" --base "$map_commit"
+reset
+
+touch_file examples/README.md
+check "examples index only" "" --base "$map_commit"
+reset
+
 touch_file .github/workflows/ci.yml
-check "workflow selects all" $'rust\nrepo\ntestbed' --base "$map_commit"
+check "workflow selects all" $'rust\nrepo\ntestbed\nandroid' --base "$map_commit"
 reset
 
 touch_file scripts/x
-check "script selects all" $'rust\nrepo\ntestbed' --base "$map_commit"
+check "script selects all" $'rust\nrepo\ntestbed\nandroid' --base "$map_commit"
 reset
 
-check "map change selects all" $'rust\nrepo\ntestbed' --base "$base"
-check "--all" $'rust\nrepo\ntestbed' --all
+check "map change selects all" $'rust\nrepo\ntestbed\nandroid' --base "$base"
+check "--all" $'rust\nrepo\ntestbed\nandroid' --all
 check "unknown job" "exit:2 affected: unknown job: nope" --run nope
 check "glob as job name" "exit:2 affected: unknown job: *" --run "*"
 check "bad option" "exit:2 affected: unknown option: --bogus" --bogus
