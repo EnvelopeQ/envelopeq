@@ -251,7 +251,7 @@ The server checks in this order and stops at the first failure:
 - **Request open (server, 1.3.5 step 7).** Any failure in `SetupBaseR` or in `Open` is
   E201. The server MUST NOT reveal, in the response, a log or the time it takes to answer,
   which of the two failed.
-- **Response open (client, 1.4.4 step 4).** A failure is E202.
+- **Response open (client, 1.4.4 step 5).** A failure is E202.
 - **Seal (client).** A server public key that the KEM rejects is E203.
 - **Randomness.** A failure of the secure random source on either side is E204. The
   operation stops; it never continues with weaker randomness.

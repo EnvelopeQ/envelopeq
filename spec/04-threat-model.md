@@ -73,10 +73,10 @@ spec, not a requirement; its protection holds only where it is implemented.
 | TM06 | Read or change a response body. | T1 | Response envelope with a key from the request context. | 1.4 | E202 |
 | TM07 | Move a response to another request, or change its status or content type. | T1 | The key depends on the request's `ctx` and `enc`; `resp_aad` binds status and content type. | 1.4.2, 1.4.3 | E202 |
 | TM08 | Send a request or response unencrypted. | T1 | The client fails closed; a protected route rejects a request without an envelope; the client accepts only the envelope response type. | 2.3.4, 3.4, 1.4.4 | E101, E108, E313 |
-| TM09 | Crash or exhaust a parser with malformed input. | T1, T3 | Size and bounds checks before any cryptography; size limits apply before the body is read for requests, response envelopes (`max_response_size`), manifests and unencrypted error responses. | 1.3.5, 1.4.4, 2.3.3 step 1, 2.6.2 | E102, E103, E106, E107, E109, E301 |
+| TM09 | Crash or exhaust a parser with malformed input. | T1, T3 | Size and bounds checks before any cryptography; size limits apply before the body is read for requests, response envelopes (`max_response_size`, no content coding), manifests and unencrypted error responses. | 1.3.5, 1.4.4, 2.3.3 step 1, 2.6.2 | E102, E103, E106, E107, E109, E110, E301 |
 | TM10 | Learn which open step failed. | T3 | One code for KEM and AEAD failures, with no difference in timing; the server does not say which signature failed. | 2.5, 3.5 | - |
 | TM11 | Weak or repeated randomness. | - | A failed random source stops the operation with E204; `response_nonce` and `request_id` are fresh. | 1.4.2, 2.5, 3.2 | - |
-| TM31 | Make the client resend an envelope to another server with a plaintext 307 or 308. | T1 | The client and the integrations never follow a redirect for a sealed request; a 3xx without a response envelope fails. | 1.4.4 | E108 (integration test) |
+| TM31 | Answer a sealed request with a plaintext 3xx: a 307 or 308 makes the client resend the envelope to another server; a 301, 302 or 303 makes many clients send a request without an envelope, with its cookies and tokens, to a target the attacker chose. | T1 | The client and the integrations never follow a redirect for a sealed request, and never treat `Location` as trusted; a 3xx without a response envelope fails. | 1.4.4 | - (integration test: E108, E313, and a valid 3xx envelope whose `Location` is not followed) |
 
 ### 4.4.2 Server keys and policy
 
@@ -173,6 +173,6 @@ Closed gaps:
 
 | ID | Gap | Closed by |
 | --- | --- | --- |
-| G1 | The client had no maximum size for a response envelope. | `max_response_size` and E109 (1.4.4, ADR 0005 D1); TM09. |
+| G1 | The client had no maximum size for a response envelope. | `max_response_size`, E109 and E110 (1.4.4, ADR 0005 D1); TM09. |
 | G2 | Nothing told integrations to turn off automatic redirects for sealed requests. | 1.4.4 (ADR 0005 D2); TM31. |
 | G3 | Zeroizing secrets and never logging them were project rules, not spec requirements. | 1.7 (ADR 0005 D3); TM30. |
