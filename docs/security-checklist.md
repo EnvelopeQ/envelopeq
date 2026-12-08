@@ -5,7 +5,9 @@ why the item does not apply.
 The threats behind these items, and what is out of scope, are in `spec/04-threat-model.md`.
 
 - **No data in logs or errors.** No key, plaintext body or whole envelope reaches a log,
-  error message, panic message or telemetry, including in tests. Errors carry a code only.
+  error message, panic message or telemetry, including in tests. In-language errors carry a
+  code and a short description, never data; the wire error response carries only `status`
+  and `code` (spec 2.6.1).
 - **Constant-time comparison** for secrets, tags and MACs (`subtle` in Rust); never `==`.
 - **Zeroize** keys and plaintext after use (`Zeroizing<...>` in Rust).
 - **Input bounds.** Every length, count and size from the network is checked before use;

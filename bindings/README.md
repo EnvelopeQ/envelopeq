@@ -12,7 +12,7 @@ async in the style of the language). HTTP integrations live in
 | `node/` | napi-rs package | Express, Fastify middleware |
 | `dotnet/` | NuGet (beta) | ASP.NET Core middleware |
 | `java/` | Maven (beta) | Spring Boot filter |
-| `go/` | Go module | `net/http` middleware |
+| `go/` | Go module (how it reaches the core: see the open question in `docs/conventions.md`) | `net/http` middleware |
 | `web/` | WASM (beta) | `fetch` interceptor |
 
 Bindings never implement cryptography and never change the wire format. Integrations
