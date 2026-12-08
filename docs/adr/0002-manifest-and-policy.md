@@ -1,6 +1,7 @@
 # 0002 - Signed key manifest, policy and error codes
 
-Status: proposed (accepted when both maintainers approve the PR that adds it)
+Status: accepted (written by one maintainer, approved by the other in #64, which merged
+into the #63 branch; merged to `main` with #63 on 2026-12-07 UTC)
 Issue: #8 (T1.2). Spec: `spec/02-manifest-policy.md`. Builds on ADR 0001 and refines one
 point of it: key IDs are derived (D4), not opaque.
 
@@ -162,6 +163,9 @@ services therefore cannot move a manifest from one to the other.
 - *Reject a manifest that loosens the floor.* Rejected, because a stricter floor in a newer
   SDK would break every manifest that is already published. A weaker field is ignored, so
   the weaker option is never used. That meets the security checklist's downgrade rule.
+- *A 7-day floor for `max_lifetime`.* The maintainers chose 30 days: a service that wants
+  the shorter window issues manifests that expire at most 7 days after `issued_at`. A
+  `max_lifetime` in a manifest only checks that same manifest (spec 2.3.3 step 7). Rejected.
 
 **D7**
 - *A custom `application/envelopeq-error` media type.* RFC 9457 is a standard, and every
