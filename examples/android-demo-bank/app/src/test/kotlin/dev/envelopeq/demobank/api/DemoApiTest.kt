@@ -1,5 +1,9 @@
 package dev.envelopeq.demobank.api
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -15,6 +19,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -163,5 +168,78 @@ class DemoApiTest {
             val result = api.pay(payment)
 
             assertFalse(result.toString().contains("secret-canary-123"))
+        }
+
+    /** A JSON object that parses as `{"accounts":[]}` (unknown keys ignored) and is exactly [size] bytes. */
+    private fun accountsBodyOfSize(size: Long): String {
+        val prefix = """{"accounts":[],"pad":""""
+        val suffix = "\"}"
+        return prefix + "x".repeat((size - prefix.length - suffix.length).toInt()) + suffix
+    }
+
+    @Test
+    fun successBodyAtTheLimitIsRead() =
+        runTest {
+            server.enqueue(json(200, accountsBodyOfSize(MAX_BODY_BYTES)))
+
+            assertEquals(ApiResult.Success(emptyList<Account>()), api.accounts())
+        }
+
+    @Test
+    fun oversizeSuccessBodyMapsToMalformedResponse() =
+        runTest {
+            val body = accountsBodyOfSize(MAX_BODY_BYTES + 1)
+            // Once with Content-Length, once chunked (no length known up front).
+            server.enqueue(json(200, body))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(
+                        200,
+                    ).setHeader("Content-Type", "application/json")
+                    .setChunkedBody(body, 4096),
+            )
+
+            assertEquals(ApiResult.MalformedResponse(200), api.accounts())
+            assertEquals(ApiResult.MalformedResponse(200), api.accounts())
+        }
+
+    @Test
+    fun oversizeErrorBodyMapsToHttpErrorWithoutCode() =
+        runTest {
+            val pad = "x".repeat(MAX_BODY_BYTES.toInt())
+            server.enqueue(json(422, """{"code":"insufficient_funds","pad":"$pad"}"""))
+
+            assertEquals(ApiResult.HttpError(422, null), api.pay(payment))
+        }
+
+    @Test
+    fun errorCodeIsKeptOnlyIfItIsAShortIdentifier() =
+        runTest {
+            val longest = "a".repeat(64)
+            server.enqueue(json(400, """{"code":"$longest"}"""))
+            server.enqueue(json(400, """{"code":"${"a".repeat(65)}"}"""))
+            server.enqueue(json(400, """{"code":"echo of request data"}"""))
+            server.enqueue(json(400, """{"code":""}"""))
+
+            assertEquals(ApiResult.HttpError(400, longest), api.accounts())
+            assertEquals(ApiResult.HttpError(400, null), api.accounts())
+            assertEquals(ApiResult.HttpError(400, null), api.accounts())
+            assertEquals(ApiResult.HttpError(400, null), api.accounts())
+        }
+
+    @Test
+    fun cancellingTheCallerCancelsTheHttpCall() =
+        runBlocking {
+            // The answer would come after the 2 s read timeout, but within the 5 s that shutdown()
+            // waits for the server. A cancelled caller must not wait for the timeout.
+            server.enqueue(json(200, """{"accounts":[]}""").setHeadersDelay(3, TimeUnit.SECONDS))
+            val job = launch(Dispatchers.Default) { api.accounts() }
+            assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+
+            val start = System.nanoTime()
+            job.cancelAndJoin()
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+
+            assertTrue("cancel took $elapsedMs ms", elapsedMs < 1000)
         }
 }

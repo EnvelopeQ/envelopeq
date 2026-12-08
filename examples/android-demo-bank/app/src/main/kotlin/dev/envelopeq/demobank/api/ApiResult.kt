@@ -10,7 +10,10 @@ public sealed interface ApiResult<out T> {
         val value: T,
     ) : ApiResult<T>
 
-    /** The server answered with a non-2xx [status]; [code] is the `code` field of its JSON error, if any. */
+    /**
+     * The server answered with a non-2xx [status]. [code] is the `code` field of its JSON error if
+     * that is 1 to 64 letters, digits or `_`; otherwise (no JSON, other text, body too large) null.
+     */
     public data class HttpError(
         val status: Int,
         val code: String?,
@@ -21,7 +24,7 @@ public sealed interface ApiResult<out T> {
         val kind: String,
     ) : ApiResult<Nothing>
 
-    /** The server answered 2xx with a body that does not match the contract. */
+    /** The server answered 2xx with a body that does not match the contract or is too large. */
     public data class MalformedResponse(
         val status: Int,
     ) : ApiResult<Nothing>

@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.w3c.dom.Element
+import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
@@ -74,6 +75,21 @@ object CleartextCheck {
         return if (ref.startsWith("@xml/")) ref.removePrefix("@xml/") else null
     }
 
+    /**
+     * Every copy of the config [name] in [resDirs]: `xml/$name.xml` and the same file in each
+     * qualified `xml-*` dir (`xml-v28`, `xml-night`, ...), since Android may pick any of them.
+     */
+    fun configFiles(
+        resDirs: Collection<File>,
+        name: String,
+    ): List<File> =
+        resDirs
+            .flatMap { dir -> dir.listFiles().orEmpty().toList() }
+            .filter { it.isDirectory && (it.name == "xml" || it.name.startsWith("xml-")) }
+            .map { it.resolve("$name.xml") }
+            .filter { it.isFile }
+            .sortedBy { it.path }
+
     fun violations(
         manifestXml: String,
         configs: Map<String, String>,
@@ -118,10 +134,7 @@ abstract class CheckReleaseCleartext : DefaultTask() {
             if (name == null) {
                 emptyMap()
             } else {
-                resDirs.files
-                    .map { it.resolve("xml/$name.xml") }
-                    .filter { it.isFile }
-                    .associate { it.path to it.readText() }
+                CleartextCheck.configFiles(resDirs.files, name).associate { it.path to it.readText() }
             }
         val found = CleartextCheck.violations(manifest, configs)
         if (found.isNotEmpty()) throw GradleException("release may allow cleartext:\n" + found.joinToString("\n"))
@@ -131,6 +144,10 @@ abstract class CheckReleaseCleartext : DefaultTask() {
 
 /** Proves that [CleartextCheck] is not a no-op: each cleartext case must be reported. */
 abstract class CheckCleartextSelfTest : DefaultTask() {
+    private companion object {
+        const val DISCOVERY_CASES = 2
+    }
+
     @TaskAction
     fun check() {
         val ns = "xmlns:android=\"http://schemas.android.com/apk/res/android\""
@@ -162,11 +179,43 @@ abstract class CheckCleartextSelfTest : DefaultTask() {
                     ),
             )
         val wrong =
-            cases.filter { (_, case) ->
-                CleartextCheck.violations(case.first, case.second).isNotEmpty() != case.third
-            }
-        if (wrong.isNotEmpty()) throw GradleException("cleartext self-test failed: " + wrong.keys.joinToString())
-        logger.lifecycle("cleartext self-test: ${cases.size} cases pass")
+            cases
+                .filter { (_, case) ->
+                    CleartextCheck.violations(case.first, case.second).isNotEmpty() != case.third
+                }.keys + discoveryFailures(withConfig)
+        if (wrong.isNotEmpty()) throw GradleException("cleartext self-test failed: " + wrong.joinToString())
+        logger.lifecycle("cleartext self-test: ${cases.size + DISCOVERY_CASES} cases pass")
+    }
+
+    /** Files on disk: a cleartext copy in a qualified `xml-*` dir must be found and reported. */
+    private fun discoveryFailures(manifest: String): List<String> {
+        val res = temporaryDir.resolve("res").apply { deleteRecursively() }
+
+        fun write(
+            dir: String,
+            body: String,
+        ) = res.resolve("$dir/nsc.xml").apply { parentFile.mkdirs() }.writeText(
+            "<network-security-config>$body</network-security-config>",
+        )
+
+        fun reported() =
+            CleartextCheck
+                .violations(
+                    manifest,
+                    CleartextCheck.configFiles(listOf(res), "nsc").associate {
+                        it.path to
+                            it.readText()
+                    },
+                ).isNotEmpty()
+        val failures = mutableListOf<String>()
+        write("xml", "<base-config cleartextTrafficPermitted=\"false\"/>")
+        write("xml-night", "<base-config cleartextTrafficPermitted=\"false\"/>")
+        write("xmlish", "<base-config cleartextTrafficPermitted=\"true\"/>")
+        if (reported()) failures += "clean xml and xml-night copies"
+        write("xml-v28", "<base-config cleartextTrafficPermitted=\"true\"/>")
+        if (!reported()) failures += "cleartext copy in xml-v28"
+        res.deleteRecursively()
+        return failures
     }
 }
 
