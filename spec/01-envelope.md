@@ -183,9 +183,21 @@ The client MUST check, in this order, and stop at the first failure:
 1. `Content-Type` is `application/envelopeq-response`. A response with
    `Content-Type: application/problem+json` is an unencrypted error response (E313, 2.6).
    Any other content type is E108. Neither is ever treated as a successful response.
-2. The body is at least `L + Nt` bytes (E107), and `content_type` is within bounds (E106).
-3. Derive `aead_key` and `aead_nonce` as in 1.4.2 from its own `ctx`, `enc` and the
+2. The body is not larger than the client's `max_response_size` (E109). The check is made
+   before the whole body is read: against `Content-Length` when it is present, and by
+   stopping the read as soon as more than `max_response_size` bytes have arrived.
+   `max_response_size` is a client setting with a default of 16 777 216 bytes; the
+   application MAY set another value. It is not part of the manifest.
+3. The body is at least `L + Nt` bytes (E107), and `content_type` is within bounds (E106).
+4. Derive `aead_key` and `aead_nonce` as in 1.4.2 from its own `ctx`, `enc` and the
    received `response_nonce`, then open `ct` with `resp_aad`. A failure is E202 (2.5).
+
+The client MUST NOT follow a redirect for a request that carries an envelope. Integrations
+MUST turn off the automatic redirect-following of their HTTP client for these requests. A
+3xx response goes through the steps above like any other response: without a response
+envelope it fails at step 1 (E108, or E313 for `application/problem+json`); with a valid
+response envelope it is passed to the application with its status, and its `Location` is
+not followed.
 
 ## 1.5 Format error codes
 
@@ -202,6 +214,7 @@ what any observer of the message can already see.
 | E106 | both | A bound value (method, target, content type) is outside its bounds. |
 | E107 | client | Response body is shorter than `L + Nt`. |
 | E108 | client | Response `Content-Type` is not `application/envelopeq-response`. |
+| E109 | client | Response body is larger than the client's `max_response_size` (1.4.4). |
 
 The crypto (`E2xx`) and the manifest and policy (`E3xx`) codes, including those for an
 unknown key ID, a suite that does not match the key or the policy, and a failed open, are
@@ -214,3 +227,18 @@ in 2.7.
 - Streaming (chunked) encryption.
 - Binding the host (authority).
 - Hiding the plaintext content type from intermediaries.
+
+## 1.7 Secrets in memory and in logs
+
+These rules apply to every implementation: the core, the bindings and the integrations.
+
+1. An implementation MUST overwrite the following values as soon as it no longer needs
+   them: the HPKE context `ctx` and its shared secret, the exported `secret`, `prk`,
+   `aead_key` and `aead_nonce` (1.4.2), private keys it holds in memory, and its own copies
+   of plaintext request and response bodies. Where the language does not guarantee that
+   memory can be overwritten (garbage collection, immutable strings), the implementation
+   keeps these values in buffers it can overwrite, such as byte arrays, and overwrites them.
+2. An implementation MUST NOT write keys, the values listed in rule 1, plaintext bodies or
+   whole request or response envelopes to logs, error messages, telemetry or crash reports.
+   This includes panic and exception messages and the debug or string form of its types.
+   An error carries its code and a short fixed description (2.6.1, 3.8), never data.
