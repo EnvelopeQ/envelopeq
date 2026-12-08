@@ -138,8 +138,10 @@ server MUST make them in this order and stop at the first failure:
       `device_id` computed from them as in 3.1 equals `device_id` (E404).
    2. Both signatures verify over `tbs` with those keys (E405). `hdr`, `enc`, `method`,
       `target` and `content_type` are the values that step 7 opened with.
-5. `ReplayGuard.insert(service, request_id, timestamp + 2 * SKEW)` returns `inserted`. It
-   returns `present` for a replay (E403), and `unavailable` when it cannot answer (E407).
+5. `ReplayGuard.insert(service, partition, request_id, timestamp + 2 * SKEW)` returns
+   `inserted`. `partition` is `device_id` for a signed request and `unsigned` for an
+   unsigned one. It returns `present` for a replay (E403), and `unavailable` when it
+   cannot answer (E407).
 
 After step 5, the server gives the application the body and, for a signed request, the
 verified `device_id`. It MUST NOT give the application the body or any field of `meta`
@@ -198,10 +200,13 @@ Kotlin interface or a Go interface). These are the semantics every binding keeps
 ### 3.7.2 ReplayGuard
 
 ```
-insert(service, request_id, expires_at) -> inserted | present | unavailable
+insert(service, partition, request_id, expires_at) -> inserted | present | unavailable
 ```
 
 - The check and the insert are one atomic operation.
+- A `request_id` is unique per service, across partitions: the guard reports `present`
+  if the `request_id` is in any partition of the service. `partition` is used only for
+  quotas.
 - An entry is kept at least until `expires_at` has passed by the guard store's own clock,
   and MAY be dropped after that. An entry that has not expired MUST NOT be dropped to make
   room.
@@ -209,8 +214,7 @@ insert(service, request_id, expires_at) -> inserted | present | unavailable
   for that service. Without one, a replay sent to another instance is accepted.
 - A guard that is full, or cannot reach its store, returns `unavailable`. The server then
   fails the request (E407). It never accepts a request it could not record.
-- A guard SHOULD give each `device_id` its own quota and unsigned requests a separate
-  quota, so that one device or a flood of unsigned requests fills only its own share.
+- A guard SHOULD give each partition its own quota (each `device_id`, and `unsigned`), so that one device or a flood of unsigned requests fills only its own share.
   The server SHOULD limit the request rate before the open. Size the guard for
   `3 * SKEW` (15 minutes) of the expected peak rate.
 
