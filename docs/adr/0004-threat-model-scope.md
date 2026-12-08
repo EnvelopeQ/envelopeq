@@ -34,7 +34,7 @@ The intermediary can read, change, drop, delay, copy and inject any HTTP message
 quantum attacker records traffic today and decrypts it later. Every format decision is
 checked against both.
 
-**D3 - The client device, the server and the signer keys are trusted.**
+**D3 - The client device, the server, the signer keys and the system clocks are trusted.**
 A compromised device, server or signer key is out of scope. EnvelopeQ limits the damage
 where the format allows it:
 - hardware keystores for device keys;
@@ -44,11 +44,13 @@ where the format allows it:
 **D4 - Metadata is visible.**
 Method, target, headers, status, sizes, timing and IP addresses are visible to the
 intermediary. The method, target and content type are protected against change, not
-against reading. Applications must not put secrets in them.
+against reading. Other headers are not protected at all. Applications must not put secrets
+in the target; header secrets such as bearer tokens rely on TLS.
 
 **D5 - Availability is out of scope, but EnvelopeQ must not make it worse without limit.**
 EnvelopeQ fails closed. Where its own state could be flooded (the replay cache), the spec
-requires quotas so that one attacker fills only its own share.
+recommends quotas per partition (each device, and unsigned requests), so that one attacker
+fills only its own share.
 
 ## Alternatives
 
@@ -78,9 +80,11 @@ requires quotas so that one attacker fills only its own share.
 - The security checklist and `/envelopeq-review` check changes against the table in
   chapter 4.
 - T1.5 (#11) uses the `Vectors` column as its list of negative vectors.
-- The out-of-scope list (O1-O11) and the accepted risks (R1-R8) are public. Integrators
+- The out-of-scope list (O1-O11), the accepted risks (R1-R11) and the open gaps (G1-G3)
+  are public. Integrators
   and auditors read them before relying on EnvelopeQ.
-- Applications are told not to put secrets in URLs or headers (4.5).
+- Applications are told not to put secrets in URLs, and that headers depend on TLS (4.5).
+- The open gaps G1-G3 each need a follow-up spec change.
 
 ## Compatibility
 
