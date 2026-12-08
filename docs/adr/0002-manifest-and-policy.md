@@ -1,6 +1,7 @@
 # 0002 - Signed key manifest, policy and error codes
 
-Status: accepted (both maintainers approved #64, merged 2026-12-07 via #63)
+Status: accepted (written by one maintainer, approved by the other in #64, which merged
+into the #63 branch; merged to `main` with #63 on 2026-12-07 UTC)
 Issue: #8 (T1.2). Spec: `spec/02-manifest-policy.md`. Builds on ADR 0001 and refines one
 point of it: key IDs are derived (D4), not opaque.
 
@@ -162,6 +163,9 @@ services therefore cannot move a manifest from one to the other.
 - *Reject a manifest that loosens the floor.* Rejected, because a stricter floor in a newer
   SDK would break every manifest that is already published. A weaker field is ignored, so
   the weaker option is never used. That meets the security checklist's downgrade rule.
+- *A 7-day floor for `max_lifetime`.* The maintainers chose 30 days: a service that wants
+  the shorter window issues manifests that expire at most 7 days after `issued_at`, and can
+  set `max_lifetime` in them to enforce it (spec 2.4.2). Rejected.
 
 **D7**
 - *A custom `application/envelopeq-error` media type.* RFC 9457 is a standard, and every
@@ -195,8 +199,7 @@ services therefore cannot move a manifest from one to the other.
   error response makes it itself and decides whether the request is safe to repeat.
 - A client accepts an old manifest for at most its lifetime, which is at most 30 days in
   the v1 floor. Shorter lifetimes limit a freeze attack and need a signer that re-signs
-  more often. The owners chose 30 days over 7: a service that wants the shorter window
-  sets it in its manifest (D6).
+  more often.
 - The client must store the highest `serial` it has accepted and its `issued_at`, with the
   manifest, per service, and keep them across restarts.
 - The manifest URL is always configured in v1. There is no default well-known path; T3.3
