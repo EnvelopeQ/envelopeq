@@ -206,6 +206,26 @@
       "status": 400
     },
     {
+      "body": "7b22737461747573223a3430302c22636f6465223a2245333130222c22636f6465223a2245323031227d",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/problem+json",
+      "description": "Body has two code members: no server code.",
+      "envelopeq_content_type": null,
+      "expected": {
+        "error": "E313",
+        "server_code": null
+      },
+      "id": "response-e313-duplicate-code",
+      "seal": null,
+      "status": 400
+    },
+    {
       "body": "496e7465726e616c20536572766572204572726f72",
       "client": {
         "elapsed": 1,
@@ -482,7 +502,7 @@
         "elapsed": 1,
         "max_response_size": 16777216,
         "now": 1800000000,
-        "offset": 0
+        "offset": -5
       },
       "content_encoding": null,
       "content_type": "application/envelopeq-response",
@@ -491,7 +511,7 @@
       "expected": {
         "authenticated": true,
         "error": "E402",
-        "offset": 0
+        "offset": -5
       },
       "id": "response-problem-e402-far",
       "seal": {
@@ -502,6 +522,237 @@
         "response_nonce": "2baf92b3fb8f87e2c99ce120e668fd24053d6527b09d0e75e0e0996ca355752a"
       },
       "status": 400
+    },
+    {
+      "body": "1f2010b07a6606c9a4c734596f30f27cbe4582ba8f97fb96de93223cd5825663b8660c8904d7d6c12035ebd31eef93f2fdfe7ba826fb13b2fe086a55fdbcd5812457aacf64d62f4a506d04ef92acc0231fd051e782ed0cc4f28a052e1f",
+      "client": {
+        "elapsed": 10,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E402 that arrives exactly 10 seconds after the request: the offset is taken.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "authenticated": true,
+        "error": "E402",
+        "offset": 1000
+      },
+      "id": "response-problem-e402-elapsed-10",
+      "seal": {
+        "aad": "019000226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "049939ae5ee9be5acd391b7b1ce7935274142134083018687b722c08c915cb97",
+        "aead_nonce": "ae69e25ad3fe180b9171cd40",
+        "plaintext": "7b22737461747573223a3430302c22636f6465223a2245343032222c226e6f77223a313830303030313030307d",
+        "response_nonce": "1f2010b07a6606c9a4c734596f30f27cbe4582ba8f97fb96de93223cd5825663"
+      },
+      "status": 400
+    },
+    {
+      "body": "f10908def2f93c03391d90f15553021ce518461630b01fb970e50bc96298135a0ec6fa19bcd6206008fc44589a3617847634452f056d11f79f595949880af9b80bd2a3ce9ac1adde14895dbd35126244e075280017739ce799e91df363",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E402 whose offset is exactly 2^32 seconds: the offset is taken.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "authenticated": true,
+        "error": "E402",
+        "offset": 4294967296
+      },
+      "id": "response-problem-e402-max",
+      "seal": {
+        "aad": "019000226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "4ef3780a582bf95178965283e7eaf3b10210d5bbcc66c917c8ebf0095e1d2eb7",
+        "aead_nonce": "4db9cf920c0d23d4832e05c7",
+        "plaintext": "7b22737461747573223a3430302c22636f6465223a2245343032222c226e6f77223a363039343936373239367d",
+        "response_nonce": "f10908def2f93c03391d90f15553021ce518461630b01fb970e50bc96298135a"
+      },
+      "status": 400
+    },
+    {
+      "body": "ae18dcaf10e4a0bdbfdcc018542b65bb642f37ff5a1e7abb8eb4d26660804da7b4c1f51f6d7632978db3595f3f529030fff7c7b1450af4c7d830dbefd1cf8e938ce5e94eb83271a0a7c0e55aa8dddf95c18e7e25a6d5a8f4b5e4863831",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E402 from a server 1000 seconds behind: the offset becomes negative.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "authenticated": true,
+        "error": "E402",
+        "offset": -1000
+      },
+      "id": "response-problem-e402-behind",
+      "seal": {
+        "aad": "019000226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "a85dc199a9f4275f583bb2b4d9f6fd9abd423d5d931ac8c74327418f14da58a6",
+        "aead_nonce": "6b1a3dc63bb52a3aed66304a",
+        "plaintext": "7b22737461747573223a3430302c22636f6465223a2245343032222c226e6f77223a313739393939393030307d",
+        "response_nonce": "ae18dcaf10e4a0bdbfdcc018542b65bb642f37ff5a1e7abb8eb4d26660804da7"
+      },
+      "status": 400
+    },
+    {
+      "body": "397bd0492ab604192fccb6a7ed397984444df85e4b90574af10501f4948e61c8db26047768142c90d26ffff721f997aabbb45b4c4cab190a25b2af804ecbd02a276c67d066ed425d366e46c9788191623539",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E403 with an extra member.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "error": "E409"
+      },
+      "id": "response-e409-extra-member",
+      "seal": {
+        "aad": "019900226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "55a36f550f197e7934bae52fc621ba7fd437933cbfa39922c11fc5e30c20ef6f",
+        "aead_nonce": "65e8dff5e42929b4a97eb94c",
+        "plaintext": "7b22737461747573223a3430392c22636f6465223a2245343033222c2278223a317d",
+        "response_nonce": "397bd0492ab604192fccb6a7ed397984444df85e4b90574af10501f4948e61c8"
+      },
+      "status": 409
+    },
+    {
+      "body": "f24bbfe0a58be41d218f0d20438201705f5ad06577c3e0c9e2fcad2f5a56a7c0b80518ecd293ebe71587abb8ae43d7ce0a60f599ef8f32127b325ae3ecf5d4ee9b5b95c87a6a40ddc6cbbcb3",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E403 with the members in the other order.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "error": "E409"
+      },
+      "id": "response-e409-order",
+      "seal": {
+        "aad": "019900226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "fd0135ac6f337ac15d8c8e6181df3ef371cafa4c2da687a161a60c3af757f773",
+        "aead_nonce": "676ecd77da34d4597b9f9e39",
+        "plaintext": "7b22636f6465223a2245343033222c22737461747573223a3430397d",
+        "response_nonce": "f24bbfe0a58be41d218f0d20438201705f5ad06577c3e0c9e2fcad2f5a56a7c0"
+      },
+      "status": 409
+    },
+    {
+      "body": "e612983c1b4a2903dd472b452f7f292c09f87bc223fa252e60a49520efc1e8f62c4f6653025e32c63645de979e2ab58245dab12d2bc8bc62c49f06d28ed082f13bf4adf78915f5c6c4662136a1d80623e4d38fb10831b60e23cf",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E403 with code twice.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "error": "E409"
+      },
+      "id": "response-e409-duplicate",
+      "seal": {
+        "aad": "019900226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "2f73a685ba4fc4af53e34fcd226b374b347f94d469bc6cbbd61b77425944ed4e",
+        "aead_nonce": "24fd04ea14072dbb27aaa5f5",
+        "plaintext": "7b22737461747573223a3430392c22636f6465223a2245343033222c22636f6465223a2245343033227d",
+        "response_nonce": "e612983c1b4a2903dd472b452f7f292c09f87bc223fa252e60a49520efc1e8f6"
+      },
+      "status": 409
+    },
+    {
+      "body": "0abe32ca00119ec4f6d8d3a10fac77703cf8be49913d5b42f7733c607ad0e4f3cfd71d7f122d7fb65a7c927c6dcb19d98b94772024e1961b93b03e6fe7f4fd8af7686a1d81e71dd7291bea70de",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E403 with a leading zero in status.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "error": "E409"
+      },
+      "id": "response-e409-leading-zero",
+      "seal": {
+        "aad": "019900226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "15db900d1ca3b2edff562bc819ba09aba83502eb2f2587375fc165173403108b",
+        "aead_nonce": "46e00f65645d1313e3619f61",
+        "plaintext": "7b22737461747573223a303430392c22636f6465223a2245343033227d",
+        "response_nonce": "0abe32ca00119ec4f6d8d3a10fac77703cf8be49913d5b42f7733c607ad0e4f3"
+      },
+      "status": 409
+    },
+    {
+      "body": "c40a772ed5c59e0d89df30589008ad670f101869ce2bfa8d517885584fa7932ee4ab2a7556e03b7c940f928a387b26a8cc327ca025e5351e10e54b90033589a9f7fea98eea63760b0b6c79c23c2797ae0c92477557f758f2b5d0143f29",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E403 that carries now.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "error": "E409"
+      },
+      "id": "response-e409-now-not-e402",
+      "seal": {
+        "aad": "019900226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "83891f62163e3c8687099cf4cd955e96d701548804edabe98e9cb566c0babcb9",
+        "aead_nonce": "9fbc8aaf2da0c7ba4df65543",
+        "plaintext": "7b22737461747573223a3430392c22636f6465223a2245343033222c226e6f77223a313830303030303030307d",
+        "response_nonce": "c40a772ed5c59e0d89df30589008ad670f101869ce2bfa8d517885584fa7932e"
+      },
+      "status": 409
+    },
+    {
+      "body": "320706c0e061cd4c570ab5ad81e9a305acd514e41350e1c86406d0ce3c59bc1ba750b79f83feb504e3e8b187347a3895570c36832985989ebd732f7406fb1fd9a0f47241d3c8ff9370163a4a2443d4545893c8e1181d159930d30f5e61",
+      "client": {
+        "elapsed": 1,
+        "max_response_size": 16777216,
+        "now": 1800000000,
+        "offset": 0
+      },
+      "content_encoding": null,
+      "content_type": "application/envelopeq-response",
+      "description": "Encrypted E402 with HTTP status 409 and status 409 in the plaintext.",
+      "envelopeq_content_type": "application/envelopeq-problem+json",
+      "expected": {
+        "error": "E409"
+      },
+      "id": "response-e409-e402-status",
+      "seal": {
+        "aad": "019900226170706c69636174696f6e2f656e76656c6f7065712d70726f626c656d2b6a736f6e",
+        "aead_key": "5dfee1cddc005392ef68f08e37d91dc89ebe94b86551ddfab022f119203e97aa",
+        "aead_nonce": "8e137e5070561339341fee4c",
+        "plaintext": "7b22737461747573223a3430392c22636f6465223a2245343032222c226e6f77223a313830303030303030307d",
+        "response_nonce": "320706c0e061cd4c570ab5ad81e9a305acd514e41350e1c86406d0ce3c59bc1b"
+      },
+      "status": 409
     },
     {
       "body": "c7921dead774ea10223cc6fed530a20943e065febaeba364dc98661923f003062efa6e393e0cbe55a0b76bb8ff8c8e939c69d2f1171a5c1cc581845da7eb9c74cb1df9738ddb04606bec2e99",

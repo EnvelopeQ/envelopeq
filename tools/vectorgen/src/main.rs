@@ -280,6 +280,8 @@ struct Plain<'a> {
     /// The body the signature covers, when it is not `body`.
     signed_body: Option<&'a [u8]>,
     high_s: bool,
+    /// Replaces the ECDSA `s` (for out-of-range values).
+    set_s: Option<Vec<u8>>,
     body: &'a [u8],
     /// Changes applied to the finished plaintext: flip one byte, then cut it to a length.
     flip: Option<usize>,
@@ -297,6 +299,7 @@ impl<'a> Plain<'a> {
             mldsa_ctx: DEVICE_CTX,
             signed_body: None,
             high_s: false,
+            set_s: None,
             body,
             flip: None,
             truncate: None,
@@ -313,6 +316,9 @@ impl<'a> Plain<'a> {
             if self.high_s {
                 let s = neg_s(&sig[32..64]);
                 sig[32..64].copy_from_slice(&s);
+            }
+            if let Some(s) = &self.set_s {
+                sig[32..64].copy_from_slice(s);
             }
             pt.extend(id);
             pt.extend(sig);
@@ -623,6 +629,7 @@ fn request_vectors(key: &ServerKey, d: &Devices) -> Res<Value> {
     let d3_mldsa = d.d3.mldsa.verification_key.as_ref().to_vec();
     let bad_id = device_id_of(&bad_ecdsa, &d3_mldsa);
     let replayed = rnd("replayed request_id", 16);
+    let replayed_signed = rnd("replayed signed request_id", 16);
     let server = Server {
         key,
         devices: vec![
@@ -638,7 +645,10 @@ fn request_vectors(key: &ServerKey, d: &Devices) -> Res<Value> {
                 mldsa: d3_mldsa,
             },
         ],
-        seen: vec![("unsigned".into(), replayed.clone())],
+        seen: vec![
+            ("unsigned".into(), replayed.clone()),
+            (hex(&d.d1.id), replayed_signed.clone()),
+        ],
     };
     let empty = Http {
         method: "PUT",
@@ -1050,6 +1060,50 @@ fn request_vectors(key: &ServerKey, d: &Devices) -> Res<Value> {
             true,
             "E403",
         ),
+        case(
+            "request-e403-replay-device-partition",
+            "Unsigned request whose request_id is already in a device's partition.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                rid: replayed_signed.clone(),
+                ..un("request-e403-replay-device-partition")
+            }),
+            false,
+            "E403",
+        ),
+        case(
+            "request-ok-skew-past",
+            "timestamp is now - SKEW: still accepted.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                ts: NOW - SKEW,
+                ..s1("request-ok-skew-past")
+            }),
+            true,
+            "ok",
+        ),
+        case(
+            "request-e405-ecdsa-zero-s",
+            "ECDSA s is 0, outside [1, n - 1].",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                set_s: Some(vec![0; 32]),
+                ..s1("request-e405-ecdsa-zero-s")
+            }),
+            true,
+            "E405",
+        ),
+        case(
+            "request-e405-ecdsa-s-eq-n",
+            "ECDSA s is n, outside [1, n - 1].",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                set_s: Some(P256_N.to_vec()),
+                ..s1("request-e405-ecdsa-s-eq-n")
+            }),
+            true,
+            "E405",
+        ),
         ReqCase {
             guard_available: false,
             ..case(
@@ -1086,7 +1140,12 @@ fn request_vectors(key: &ServerKey, d: &Devices) -> Res<Value> {
             Ok(_) => "ok",
             Err(e) => e,
         };
-        if got != c.expect {
+        let named = if c.expect == "ok" {
+            c.id.starts_with("request-ok")
+        } else {
+            c.id.starts_with(&format!("request-{}-", c.expect.to_lowercase()))
+        };
+        if got != c.expect || !named {
             return Err(format!(
                 "{}: reference server says {got}, case says {}",
                 c.id, c.expect
@@ -1192,6 +1251,9 @@ fn server_code(body: &[u8]) -> Option<String> {
         return None;
     }
     let v: Value = serde_json::from_slice(body).ok()?;
+    if count_members(body, "code") != 1 {
+        return None;
+    }
     let code = v.as_object()?.get("code")?.as_str()?;
     let b = code.as_bytes();
     let ok = b.len() == 4
@@ -1199,6 +1261,37 @@ fn server_code(body: &[u8]) -> Option<String> {
         && (b'1'..=b'4').contains(&b[1])
         && b[2..].iter().all(u8::is_ascii_digit);
     ok.then(|| code.to_string())
+}
+
+/// The number of members named `name` at the top level of a JSON object. serde_json keeps
+/// only the last of duplicate members, and 2.6.2 needs exactly one `code`. `body` is valid JSON.
+fn count_members(body: &[u8], name: &str) -> usize {
+    let (mut depth, mut i, mut n, mut key) = (0usize, 0, 0, false);
+    while i < body.len() {
+        match body[i] {
+            b'{' | b'[' => {
+                depth += 1;
+                key = body[i] == b'{' && depth == 1;
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b',' => key = depth == 1,
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < body.len() && body[i] != b'"' {
+                    i += usize::from(body[i] == b'\\') + 1;
+                }
+                let text = body.get(start..=i).unwrap_or_default();
+                if key && serde_json::from_slice::<String>(text).ok().as_deref() == Some(name) {
+                    n += 1;
+                }
+                key = false;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    n
 }
 
 /// Reference client: 1.4.4, then 2.6.2 or 3.8.
@@ -1403,6 +1496,14 @@ fn response_vectors(req: &Sealed) -> Res<Value> {
         big_problem.into_bytes(),
     ));
     cases.push(raw(
+        "response-e313-duplicate-code",
+        "Body has two code members: no server code.",
+        400,
+        problem_ct,
+        None,
+        br#"{"status":400,"code":"E310","code":"E201"}"#.to_vec(),
+    ));
+    cases.push(raw(
         "response-e313-not-json",
         "Body is not JSON: no server code.",
         500,
@@ -1521,8 +1622,80 @@ fn response_vectors(req: &Sealed) -> Res<Value> {
         400,
         p,
         far.as_bytes(),
+        Client {
+            offset: -5,
+            ..CLIENT
+        },
+    )?);
+    cases.push(sealed(
+        "response-problem-e402-elapsed-10",
+        "Encrypted E402 that arrives exactly 10 seconds after the request: the offset is taken.",
+        400,
+        p,
+        skewed.as_bytes(),
+        Client {
+            elapsed: 10,
+            ..CLIENT
+        },
+    )?);
+    let edge = problem_plaintext("E402", NOW + (1 << 32));
+    cases.push(sealed(
+        "response-problem-e402-max",
+        "Encrypted E402 whose offset is exactly 2^32 seconds: the offset is taken.",
+        400,
+        p,
+        edge.as_bytes(),
         CLIENT,
     )?);
+    let behind = problem_plaintext("E402", NOW - 1000);
+    cases.push(sealed(
+        "response-problem-e402-behind",
+        "Encrypted E402 from a server 1000 seconds behind: the offset becomes negative.",
+        400,
+        p,
+        behind.as_bytes(),
+        CLIENT,
+    )?);
+    for (id, desc, status, pt) in [
+        (
+            "response-e409-extra-member",
+            "Encrypted E403 with an extra member.",
+            409,
+            br#"{"status":409,"code":"E403","x":1}"#.as_slice(),
+        ),
+        (
+            "response-e409-order",
+            "Encrypted E403 with the members in the other order.",
+            409,
+            br#"{"code":"E403","status":409}"#.as_slice(),
+        ),
+        (
+            "response-e409-duplicate",
+            "Encrypted E403 with code twice.",
+            409,
+            br#"{"status":409,"code":"E403","code":"E403"}"#.as_slice(),
+        ),
+        (
+            "response-e409-leading-zero",
+            "Encrypted E403 with a leading zero in status.",
+            409,
+            br#"{"status":0409,"code":"E403"}"#.as_slice(),
+        ),
+        (
+            "response-e409-now-not-e402",
+            "Encrypted E403 that carries now.",
+            409,
+            br#"{"status":409,"code":"E403","now":1800000000}"#.as_slice(),
+        ),
+        (
+            "response-e409-e402-status",
+            "Encrypted E402 with HTTP status 409 and status 409 in the plaintext.",
+            409,
+            br#"{"status":409,"code":"E402","now":1800000000}"#.as_slice(),
+        ),
+    ] {
+        cases.push(sealed(id, desc, status, p, pt, CLIENT)?);
+    }
     cases.push(sealed(
         "response-e409-status",
         "Encrypted E403 with status 400 in the plaintext and in HTTP, not 409.",
@@ -1739,6 +1912,8 @@ fn verify(s: &Signer, manifest: &[u8]) -> bool {
 }
 
 /// Both signatures of `sigs` (`sig_ecdsa || sig_mldsa`) verify over `tbs` (2.3.2, 3.3).
+/// Not constant-time: it stops after the first failure. Fine for a generator; a server
+/// MUST NOT reveal through timing which signature failed (3.5).
 fn verify_raw(ecdsa_pk: &[u8], mldsa_pk: &[u8], tbs: &[u8], mldsa_ctx: &[u8], sigs: &[u8]) -> bool {
     let (Some(point), Ok(vk), Ok(r), Ok(sv), Ok(ml)) = (
         ecdsa_pk.get(1..),
@@ -1799,6 +1974,153 @@ struct Stored {
     serial: u64,
     issued_at: u64,
     payload: Vec<u8>,
+}
+
+/// Reads the fields of a payload, front to back.
+struct Cursor<'a>(&'a [u8]);
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (a, b) = self.0.split_at_checked(n)?;
+        self.0 = b;
+        Some(a)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_be_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_be_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn lp(&mut self, max: usize) -> Option<&'a [u8]> {
+        let n = usize::from(u16::from_be_bytes(self.take(2)?.try_into().ok()?));
+        (1..=max).contains(&n).then_some(())?;
+        self.take(n)
+    }
+    fn count(&mut self) -> Option<usize> {
+        let n = self.u8()?;
+        (1..=16).contains(&n).then_some(usize::from(n))
+    }
+}
+
+/// Step 4 of 2.3.3: the payload parses exactly as in 2.3.1.
+fn parse_payload(payload: &[u8]) -> Option<Payload> {
+    let mut c = Cursor(payload);
+    let version = c.u8()?;
+    let signer_id = c.take(16)?.to_vec();
+    let service = String::from_utf8(c.lp(255)?.to_vec()).ok()?;
+    let (serial, issued_at, expires_at) = (c.u64()?, c.u64()?, c.u64()?);
+    let suites = (0..c.count()?)
+        .map(|_| c.take(6).map(<[u8]>::to_vec))
+        .collect::<Option<Vec<_>>>()?;
+    let (min_version, max_envelope_size, max_lifetime) = (c.u8()?, c.u32()?, c.u32()?);
+    let mut keys = Vec::new();
+    for _ in 0..c.count()? {
+        keys.push(Key {
+            key_id: c.take(16)?.to_vec(),
+            suite: c.take(6)?.to_vec(),
+            not_before: c.u64()?,
+            not_after: c.u64()?,
+            pk: c.lp(4096)?.to_vec(),
+        });
+    }
+    let below = |t: u64| t < 1 << 63;
+    let ok = c.0.is_empty()
+        && expires_at > issued_at
+        && below(issued_at)
+        && below(expires_at)
+        && keys.iter().all(|k| {
+            below(k.not_before)
+                && below(k.not_after)
+                && k.not_after > k.not_before
+                && (k.suite != SUITE || k.pk.len() == 1216)
+        })
+        && keys
+            .iter()
+            .enumerate()
+            .all(|(i, k)| keys[..i].iter().all(|o| o.key_id != k.key_id));
+    ok.then_some(Payload {
+        version,
+        signer_id,
+        service,
+        serial,
+        issued_at,
+        expires_at,
+        suites,
+        min_version,
+        max_envelope_size,
+        max_lifetime,
+        keys,
+        trailing: vec![],
+    })
+}
+
+/// Reference client: verification (2.3.3), effective policy (2.4.2) and key choice (2.3.4).
+fn verify_manifest(
+    signers: &[&Signer],
+    body: &[u8],
+    now: u64,
+    stored: Option<&Stored>,
+) -> Result<(Vec<u8>, Value), &'static str> {
+    if body.len() > 65_536 || body.len() < 17 + SIG_LEN || body[0] != 1 {
+        return Err("E301");
+    }
+    let signer = signers.iter().find(|s| s.id == body[1..17]).ok_or("E302")?;
+    if !verify(signer, body) {
+        return Err("E303");
+    }
+    let payload = &body[..body.len() - SIG_LEN];
+    let p = parse_payload(payload).ok_or("E301")?;
+    if p.service != SERVICE {
+        return Err("E309");
+    }
+    let rollback = stored.is_some_and(|s| now + SKEW < s.issued_at);
+    if p.issued_at > now + SKEW || now > p.expires_at + SKEW || rollback {
+        return Err("E304");
+    }
+    let max_lifetime = p.max_lifetime.min(FLOOR_MAX_LIFETIME);
+    if p.expires_at - p.issued_at > u64::from(max_lifetime) {
+        return Err("E306");
+    }
+    if let Some(s) = stored
+        && !(p.serial > s.serial || (p.serial == s.serial && payload == s.payload))
+    {
+        return Err("E305");
+    }
+    for k in &p.keys {
+        if key_id(&k.suite, &k.pk).map_err(|_| "E307")? != k.key_id {
+            return Err("E307");
+        }
+    }
+    // The floor allows only SUITE, so the effective suites are SUITE or nothing.
+    let suites: Vec<&[u8]> = if p.suites.iter().any(|x| x[..] == SUITE) {
+        vec![&SUITE]
+    } else {
+        vec![]
+    };
+    let min_version = p.min_version.max(1);
+    let usable = |k: &&Key| {
+        suites.contains(&&k.suite[..])
+            && min_version <= 1
+            && k.not_before <= now + SKEW
+            && now <= k.not_after + SKEW
+    };
+    // Greatest not_before; on a tie the first in the manifest.
+    let chosen = p
+        .keys
+        .iter()
+        .filter(usable)
+        .fold(None, |best: Option<&Key>, k| match best {
+            Some(b) if b.not_before >= k.not_before => Some(b),
+            _ => Some(k),
+        })
+        .ok_or("E308")?;
+    let mut policy = policy(&suites, max_lifetime);
+    policy["min_version"] = json!(min_version);
+    policy["max_envelope_size"] = json!(p.max_envelope_size.min(FLOOR_MAX_ENVELOPE));
+    Ok((chosen.key_id.clone(), policy))
 }
 
 fn manifest_vectors(keys: &[ServerKey; 3]) -> Res<Value> {
@@ -2089,6 +2411,16 @@ fn manifest_vectors(keys: &[ServerKey; 3]) -> Res<Value> {
         e("E303"),
         Some(false),
     ));
+    let s_eq_n = [&m0[..sig_at + 32], &P256_N[..], &m0[sig_at + 64..]].concat();
+    cases.push((
+        "manifest-e303-ecdsa-s-eq-n",
+        "ECDSA s is n, outside [1, n - 1].",
+        s_eq_n,
+        NOW,
+        None,
+        e("E303"),
+        Some(false),
+    ));
     let p = base.encode()?;
     cases.push((
         "manifest-e303-mldsa-context",
@@ -2274,6 +2606,13 @@ fn manifest_vectors(keys: &[ServerKey; 3]) -> Res<Value> {
             && verify(&a, &manifest) != valid
         {
             return Err(format!("{id}: signature check is not {valid}").into());
+        }
+        let got = match verify_manifest(&[&a], &manifest, now, stored.as_ref()) {
+            Ok((k, policy)) => json!({"key_id": hex(&k), "policy": policy}),
+            Err(code) => e(code),
+        };
+        if got != expected {
+            return Err(format!("{id}: reference client says {got}").into());
         }
         let stored = stored.map(
             |s| json!({"serial": s.serial, "issued_at": s.issued_at, "payload": hex(&s.payload)}),

@@ -30,17 +30,18 @@ Questions:
 `schema.json` (JSON Schema 2020-12). `v1` is the envelope format version. Byte strings
 are lowercase hex. A vector carries all its inputs, including private keys and every
 random value a positive vector used, so an implementation can open each vector and can
-also reproduce each positive seal byte for byte. Private keys live in the JSON, so the
-`.gitignore` exceptions for `*.pem` and `*.key` under `test-vectors/` are dropped (#57).
+also reproduce each positive seal byte for byte. Private keys live in the JSON and there are no
+key files, so the `.gitignore` exceptions that kept `*.pem` and `*.key` files under
+`test-vectors/` tracked are dropped (deferred T0.2 finding, #57).
 
 **D2 - A minimal reference implementation in `tools/vectorgen`, separate from the core.**
 The generator seals requests and responses, signs manifests and device requests, and
 runs a reference server (1.3.5, 2.4.4, 3.5) and a reference client (1.4.4, 2.6.2, 3.6.2,
-3.8). The expected result of every request and response vector is what the reference
-check returns. The generator also stops if a case does not end where its ID says (for
-example `request-e405-...` must give E405), so a mistake in a case cannot silently turn
-into a vector that tests something else. Manifest vectors keep their expected results as
-written, and the generator checks their signatures. The generator is not shipped and is
+3.8, and 2.3.3, 2.3.4, 2.4.2 for manifests). The expected result of every vector is what
+the reference check returns. The generator also stops if a case does not end where its ID
+says (for example `request-e405-...` must give E405), or for a manifest vector, if the
+reference result differs from the result written in the case. A mistake in a case
+therefore cannot silently turn into a vector that tests something else. The generator is not shipped and is
 not a dependency of the core. The core is tested against the vectors, never the other way
 round. The independent Go implementation (T2.8) checks the vectors a second time.
 
@@ -59,8 +60,13 @@ primitives underneath. These crates are MPL-2.0. `deny.toml` allows MPL-2.0 for 
 three crates only. MPL-2.0 is file-level copyleft, and the crates are used unmodified.
 Other dependencies of the generator: `libcrux-ecdsa`, `libcrux-ml-dsa`, `libcrux-sha2`,
 `rand` (for the RNG trait only) and `serde_json`. The schema test uses `ajv`. All of these
-are tool or test dependencies. None is a dependency of the core yet. If the core adopts
-`hpke-rs`, that needs its own approval.
+are tool or test dependencies. None is a dependency of the core. `deny.toml` bans the
+`hpke-rs` crates for every crate except the generator, so a core that wants them needs a
+reviewed change to that ban and its own approval.
+`hpke-rs` implements the HPKE key schedule and the X-Wing combiner on top of libcrux
+primitives. The seal and open vectors therefore rest on code outside libcrux. The
+independent Go implementation (T2.8) MUST reproduce every positive seal before format
+version 1 is final.
 
 **D5 - Codes without a vector.**
 Every code in the `Vectors` column of 4.4 has at least one negative vector, except:

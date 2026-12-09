@@ -9,6 +9,12 @@ ignore = []
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# hpke-rs is for the test-vector generator only (ADR 0006 D4): no other crate may use it.
+deny = [
+  { crate = "hpke-rs", wrappers = ["envelopeq-vectorgen"] },
+  { crate = "hpke-rs-libcrux", wrappers = ["envelopeq-vectorgen"] },
+  { crate = "hpke-rs-crypto", wrappers = ["envelopeq-vectorgen", "hpke-rs", "hpke-rs-libcrux"] },
+]
 
 [sources]
 unknown-registry = "deny"
