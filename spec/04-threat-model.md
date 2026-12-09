@@ -57,9 +57,10 @@ EnvelopeQ protects the assets only while these hold. A broken assumption is out 
 
 ## 4.4 Threats and countermeasures
 
-`Vectors` names the negative vectors T1.5 (#11) adds for the threat. A positive vector
-for each chapter is assumed. A countermeasure marked (SHOULD) is a recommendation in the
-spec, not a requirement; its protection holds only where it is implemented.
+`Vectors` names the codes that have negative vectors for the threat in `test-vectors/v1/`
+(chapter 5). Each group also has positive vectors. A countermeasure marked (SHOULD) is a
+recommendation in the spec, not a requirement; its protection holds only where it is
+implemented.
 
 ### 4.4.1 Request and response
 
@@ -69,7 +70,7 @@ spec, not a requirement; its protection holds only where it is implemented.
 | TM02 | Record now, decrypt later with a quantum computer. | T2 | X-Wing combines ML-KEM-768 and X25519; the response key is exported from the same context. | 1.2, 1.4.2 | - |
 | TM03 | Change the ciphertext or `enc`. | T1 | AEAD and the KEM fail; one code. | 1.3.5 step 7 | E201 |
 | TM04 | Move an envelope to another method, target or content type. | T1 | All three are in `aad`. | 1.3.3 | E201 |
-| TM05 | Change the version, key ID or suite in `hdr`. | T1 | `hdr` is in `info`; the suite is checked against the manifest and the policy. | 1.3.3, 1.3.5 | E104, E105, E310, E311, E312 |
+| TM05 | Change the version, key ID or suite in `hdr`. | T1 | `hdr` is in `info`; the suite is checked against the manifest and the policy. | 1.3.3, 1.3.5 | E104, E105, E310 (E311, E312 cannot occur in format version 1, 5.6) |
 | TM06 | Read or change a response body. | T1 | Response envelope with a key from the request context. | 1.4 | E202 |
 | TM07 | Move a response to another request, or change its status or content type. | T1 | The key depends on the request's `ctx` and `enc`; `resp_aad` binds status and content type. | 1.4.2, 1.4.3 | E202 |
 | TM08 | Send a request or response unencrypted. | T1 | The client fails closed; a protected route rejects a request without an envelope; the client accepts only the envelope response type. | 2.3.4, 3.4, 1.4.4 | E101, E108, E313 |
@@ -86,7 +87,7 @@ spec, not a requirement; its protection holds only where it is implemented.
 | TM13 | Serve an old manifest (rollback) or keep serving one (freeze). | T1 | `serial`, expiry, `max_lifetime`, stored `issued_at` kept across restarts. | 2.3.3 | E304, E305, E306 |
 | TM14 | Move a manifest or an envelope between services. | T7 | `service` in the manifest; `key_id` includes the service; the server accepts keys per service. | 2.2, 2.3.3, 2.3.5 | E309, E310 |
 | TM15 | A key ID that points to the wrong key. | T1, misconfiguration | Key IDs are derived and checked by both sides. | 2.2, 2.3.3 step 9 | E307 |
-| TM16 | Downgrade to a weaker suite or version. | T1 | Algorithm only from signed data; SDK floor intersected with the manifest policy; a weaker field is ignored. | 1.2, 2.4 | E105, E308, E311, E312 |
+| TM16 | Downgrade to a weaker suite or version. | T1 | Algorithm only from signed data; SDK floor intersected with the manifest policy; a weaker field is ignored. | 1.2, 2.4 | E105, E308 (E311, E312: see TM05) |
 | TM17 | A forged unencrypted error response that makes the client act. | T1 | The client treats it as unauthenticated: no resend, no key or policy change, E310 refetch at most once per 60 s. | 2.6.2 | E313 |
 
 ### 4.4.3 Devices, replay and time

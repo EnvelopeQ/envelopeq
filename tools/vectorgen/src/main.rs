@@ -1,7 +1,8 @@
-//! Generates the EnvelopeQ test vectors in `test-vectors/v1/` (spec chapter 4).
+//! Generates the EnvelopeQ test vectors in `test-vectors/v1/` (spec chapter 5).
 //!
-//! It holds a minimal reference implementation of spec chapters 1 and 2: enough to seal
-//! requests and responses and to sign manifests. Every primitive comes from libcrux. All
+//! It holds a minimal reference implementation of spec chapters 1 to 3: it seals requests
+//! and responses, signs manifests and device requests, and runs the server and client
+//! checks that decide the expected result of every vector. Every primitive comes from libcrux. All
 //! randomness is derived from fixed labels, so every run writes the same bytes.
 //!
 //! `cargo run -p envelopeq-vectorgen` writes the files; `-- --check` fails if one differs.
@@ -39,7 +40,7 @@ const SKEW: u64 = 300;
 const DAY: u64 = 86_400;
 const FLOOR_MAX_ENVELOPE: u32 = 1_048_576;
 const FLOOR_MAX_LIFETIME: u32 = 2_592_000;
-const SERVER_MAX_ENVELOPE: usize = 4096;
+const SERVER_MAX_ENVELOPE: usize = 8192;
 const P256_N: [u8; 32] = [
     0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
@@ -64,9 +65,10 @@ fn run() -> Res<bool> {
         server_key("server key 2")?,
         server_key("server key 3")?,
     ];
-    let request = request_ok(&keys[0])?;
+    let devices = devices()?;
+    let request = request_ok(&keys[0], &devices)?;
     let files = [
-        ("request.json", request_vectors(&keys[0], &request)?),
+        ("request.json", request_vectors(&keys[0], &devices)?),
         ("response.json", response_vectors(&request)?),
         ("manifest.json", manifest_vectors(&keys)?),
     ];
@@ -199,8 +201,14 @@ fn server_key_json(k: &ServerKey) -> Value {
     json!({"key_id": hex(&k.key_id), "suite": hex(&SUITE), "private_key": hex(&k.sk), "public_key": hex(&k.pk)})
 }
 
-// ---- request (1.3) ---------------------------------------------------------------------
+// ---- request (1.3, 3.2, 3.3) -------------------------------------------------------------
 
+const REQ_CT: &str = "application/envelopeq-request";
+const META: usize = 25;
+const SIGNED_META: usize = META + 16 + SIG_LEN;
+const DEVICE_CTX: &[u8] = b"envelopeq device sig";
+
+#[derive(Clone, Copy)]
 struct Http<'a> {
     method: &'a str,
     target: &'a str,
@@ -213,6 +221,7 @@ struct Sealed {
     secret: Vec<u8>,
     info: Vec<u8>,
     aad: Vec<u8>,
+    plaintext: Vec<u8>,
 }
 
 fn hpke(randomness: Vec<u8>) -> Hpke<C> {
@@ -234,15 +243,101 @@ fn request_aad(h: &Http) -> Res<Vec<u8>> {
     .concat())
 }
 
-/// Seal (1.3.4). `eseed` is the 64-byte X-Wing encapsulation randomness.
-fn seal_request(key: &ServerKey, eseed: &[u8], h: &Http, pt: &[u8]) -> Res<Sealed> {
+/// `tbs` of a device signature (3.3).
+fn device_tbs(
+    hdr: &[u8],
+    enc: &[u8],
+    h: &Http,
+    ts: u64,
+    rid: &[u8],
+    id: &[u8],
+    body: &[u8],
+) -> Res<Vec<u8>> {
+    Ok([
+        b"envelopeq device sig".as_slice(),
+        &[0],
+        hdr,
+        enc,
+        &request_aad(h)?,
+        &ts.to_be_bytes(),
+        rid,
+        id,
+        &sha256(body),
+    ]
+    .concat())
+}
+
+/// The plaintext of a request envelope (3.2): `meta || body`, built after `SetupBaseS`
+/// because a device signature covers `hdr` and `enc`.
+struct Plain<'a> {
+    kind: u8,
+    ts: u64,
+    rid: Vec<u8>,
+    device: Option<&'a Signer>,
+    /// `device_id` written in `meta` and signed, when it is not the device's own.
+    device_id: Option<Vec<u8>>,
+    mldsa_ctx: &'a [u8],
+    /// The body the signature covers, when it is not `body`.
+    signed_body: Option<&'a [u8]>,
+    high_s: bool,
+    body: &'a [u8],
+    /// Changes applied to the finished plaintext: flip one byte, then cut it to a length.
+    flip: Option<usize>,
+    truncate: Option<usize>,
+}
+
+impl<'a> Plain<'a> {
+    fn new(rid: &str, device: Option<&'a Signer>, body: &'a [u8]) -> Self {
+        Plain {
+            kind: u8::from(device.is_some()),
+            ts: NOW,
+            rid: rnd(&format!("{rid} request_id"), 16),
+            device,
+            device_id: None,
+            mldsa_ctx: DEVICE_CTX,
+            signed_body: None,
+            high_s: false,
+            body,
+            flip: None,
+            truncate: None,
+        }
+    }
+
+    fn build(&self, label: &str, hdr: &[u8], enc: &[u8], h: &Http) -> Res<Vec<u8>> {
+        let mut pt = [&[self.kind][..], &self.ts.to_be_bytes(), &self.rid].concat();
+        if let Some(d) = self.device {
+            let id = self.device_id.as_deref().unwrap_or(&d.id);
+            let body = self.signed_body.unwrap_or(self.body);
+            let tbs = device_tbs(hdr, enc, h, self.ts, &self.rid, id, body)?;
+            let mut sig = sign_raw(d, &tbs, self.mldsa_ctx, &format!("{label} device"))?;
+            if self.high_s {
+                let s = neg_s(&sig[32..64]);
+                sig[32..64].copy_from_slice(&s);
+            }
+            pt.extend(id);
+            pt.extend(sig);
+        }
+        pt.extend(self.body);
+        if let Some(i) = self.flip {
+            pt[i] ^= 0x01;
+        }
+        if let Some(n) = self.truncate {
+            pt.truncate(n);
+        }
+        Ok(pt)
+    }
+}
+
+/// Seal (1.3.4, 3.3.1). `eseed` is the 64-byte X-Wing encapsulation randomness.
+fn seal_request(key: &ServerKey, eseed: &[u8], h: &Http, p: &Plain, label: &str) -> Res<Sealed> {
     let hdr = [&[1u8][..], &key.key_id, &SUITE].concat();
     let (info, aad) = (request_info(&hdr), request_aad(h)?);
     let pk = HpkePublicKey::new(key.pk.clone());
     let (enc, mut ctx) = hpke(eseed.to_vec())
         .setup_sender(&pk, &info, None, None, None)
         .map_err(err)?;
-    let ct = ctx.seal(&aad, pt).map_err(err)?;
+    let plaintext = p.build(label, &hdr, &enc, h)?;
+    let ct = ctx.seal(&aad, &plaintext).map_err(err)?;
     let secret = ctx.export(b"envelopeq response", 32).map_err(err)?;
     Ok(Sealed {
         envelope: [hdr, enc.clone(), ct].concat(),
@@ -250,11 +345,11 @@ fn seal_request(key: &ServerKey, eseed: &[u8], h: &Http, pt: &[u8]) -> Res<Seale
         secret,
         info,
         aad,
+        plaintext,
     })
 }
 
-/// Step 7 of 1.3.5 only: the generator's check that each positive vector opens and each
-/// E201 vector does not.
+/// Step 7 of 1.3.5.
 fn open_request(key: &ServerKey, body: &[u8], h: &Http) -> Res<Vec<u8>> {
     let (hdr, rest) = body.split_at_checked(HDR).ok_or("short body")?;
     let (enc, ct) = rest.split_at_checked(NENC).ok_or("short body")?;
@@ -265,47 +360,286 @@ fn open_request(key: &ServerKey, body: &[u8], h: &Http) -> Res<Vec<u8>> {
     ctx.open(&request_aad(h)?, ct).map_err(err)
 }
 
+// ---- reference server (1.3.5, 2.4.4, 3.5) --------------------------------------------------
+
+/// A `DeviceKeyProvider` entry (3.7.3).
+struct Provided {
+    device_id: Vec<u8>,
+    ecdsa: Vec<u8>,
+    mldsa: Vec<u8>,
+}
+
+struct Server<'a> {
+    key: &'a ServerKey,
+    devices: Vec<Provided>,
+    /// `ReplayGuard` entries: partition (`device_id` hex or `unsigned`) and `request_id`.
+    seen: Vec<(String, Vec<u8>)>,
+}
+
+struct Req<'a> {
+    content_type: &'a str,
+    h: Http<'a>,
+    body: Vec<u8>,
+    signatures_required: bool,
+    guard_available: bool,
+}
+
+struct Opened {
+    plaintext: Vec<u8>,
+    body: Vec<u8>,
+    device_id: Option<Vec<u8>>,
+}
+
+fn device_id_of(ecdsa: &[u8], mldsa: &[u8]) -> Vec<u8> {
+    sha256(&[b"envelopeq device id".as_slice(), &[0], ecdsa, mldsa].concat())[..16].to_vec()
+}
+
+fn server_open(s: &Server, r: &Req) -> Result<Opened, &'static str> {
+    let b = &r.body;
+    if r.content_type != REQ_CT {
+        return Err("E101");
+    }
+    if b.len() > SERVER_MAX_ENVELOPE {
+        return Err("E102");
+    }
+    if b.len() < HDR {
+        return Err("E103");
+    }
+    if b[0] != 1 {
+        return Err("E104");
+    }
+    if b[17..HDR] != SUITE {
+        return Err("E105");
+    }
+    if b.len() < HDR + NENC + 16 {
+        return Err("E103");
+    }
+    let ct = r.h.content_type.unwrap_or("");
+    if !(1..=32).contains(&r.h.method.len())
+        || !(1..=8192).contains(&r.h.target.len())
+        || ct.len() > 256
+    {
+        return Err("E106");
+    }
+    // 2.4.4. Format version 1 defines one suite and step 4 already checked it, so the
+    // suite always equals the key's suite and is allowed: E311 and E312 cannot occur.
+    if b[1..17] != s.key.key_id[..] {
+        return Err("E310");
+    }
+    let pt = open_request(s.key, b, &r.h).map_err(|_| "E201")?;
+    after_open(s, r, &b[..HDR], &b[HDR..HDR + NENC], pt)
+}
+
+/// The checks of 3.5, in order.
+fn after_open(
+    s: &Server,
+    r: &Req,
+    hdr: &[u8],
+    enc: &[u8],
+    pt: Vec<u8>,
+) -> Result<Opened, &'static str> {
+    let signed = pt.first() == Some(&1);
+    if pt.len() < META || pt[0] > 1 || (signed && pt.len() < SIGNED_META) {
+        return Err("E401");
+    }
+    let ts = u64::from_be_bytes(pt[1..9].try_into().map_err(|_| "E401")?);
+    if ts >= 1 << 63 {
+        return Err("E401");
+    }
+    if ts.abs_diff(NOW) > SKEW {
+        return Err("E402");
+    }
+    if !signed && r.signatures_required {
+        return Err("E406");
+    }
+    let rid = &pt[9..META];
+    let (device_id, body) = if signed {
+        let id = &pt[META..META + 16];
+        let p = s.devices.iter().find(|p| p.device_id == id).ok_or("E404")?;
+        let valid = p.ecdsa.len() == 65
+            && p.ecdsa[0] == 0x04
+            && p256::PublicKey::try_from(&p.ecdsa[1..]).is_ok()
+            && p.mldsa.len() == 1952;
+        if !valid || device_id_of(&p.ecdsa, &p.mldsa) != id {
+            return Err("E404");
+        }
+        let body = &pt[SIGNED_META..];
+        let tbs = device_tbs(hdr, enc, &r.h, ts, rid, id, body).map_err(|_| "E401")?;
+        if !verify_raw(
+            &p.ecdsa,
+            &p.mldsa,
+            &tbs,
+            DEVICE_CTX,
+            &pt[META + 16..SIGNED_META],
+        ) {
+            return Err("E405");
+        }
+        (Some(id.to_vec()), body.to_vec())
+    } else {
+        (None, pt[META..].to_vec())
+    };
+    if !r.guard_available {
+        return Err("E407");
+    }
+    if s.seen.iter().any(|(_, x)| x == rid) {
+        return Err("E403");
+    }
+    Ok(Opened {
+        plaintext: pt,
+        body,
+        device_id,
+    })
+}
+
+/// HTTP status of a code (2.6.1, 3.9).
+fn status_of(code: &str) -> u16 {
+    match code {
+        "E101" => 415,
+        "E102" => 413,
+        "E204" => 500,
+        "E403" => 409,
+        "E404" | "E405" | "E406" => 403,
+        "E407" => 503,
+        _ => 400,
+    }
+}
+
+/// Plaintext of an encrypted error response (3.8).
+fn problem_plaintext(code: &str, server_now: u64) -> String {
+    let status = status_of(code);
+    if code == "E402" {
+        format!(r#"{{"status":{status},"code":"{code}","now":{server_now}}}"#)
+    } else {
+        format!(r#"{{"status":{status},"code":"{code}"}}"#)
+    }
+}
+
+/// What the server answers: a body for steps 1 to 7 (2.6.1), an encrypted problem for 3.5 (3.8).
+fn request_expected(res: &Result<Opened, &str>) -> Value {
+    match res {
+        Ok(o) => json!({
+            "plaintext": hex(&o.plaintext),
+            "body": hex(&o.body),
+            "device_id": o.device_id.as_deref().map(hex),
+        }),
+        Err(code) if code.starts_with("E4") => {
+            json!({"error": code, "status": status_of(code), "problem": problem_plaintext(code, NOW)})
+        }
+        Err(code) => json!({
+            "error": code,
+            "status": status_of(code),
+            "body": format!(r#"{{"status":{},"code":"{code}"}}"#, status_of(code)),
+        }),
+    }
+}
+
+fn provided_json(p: &Provided) -> Value {
+    json!({"device_id": hex(&p.device_id), "ecdsa_public_key": hex(&p.ecdsa), "mldsa_public_key": hex(&p.mldsa)})
+}
+
+fn provided(d: &Signer) -> Provided {
+    Provided {
+        device_id: d.id.clone(),
+        ecdsa: d.ecdsa_pk.clone(),
+        mldsa: d.mldsa.verification_key.as_ref().to_vec(),
+    }
+}
+
 const OK_HTTP: Http = Http {
     method: "POST",
     target: "/v1/transfers?dry_run=1",
     content_type: Some("application/json"),
 };
-const OK_PLAINTEXT: &[u8] = br#"{"amount":"10.00","currency":"EUR","to":"DE89370400440532013000"}"#;
+const OK_BODY: &[u8] = br#"{"amount":"10.00","currency":"EUR","to":"DE89370400440532013000"}"#;
 
-fn request_ok(key: &ServerKey) -> Res<Sealed> {
-    seal_request(key, &rnd("request-ok eseed", 64), &OK_HTTP, OK_PLAINTEXT)
+struct Devices {
+    d1: Signer,
+    d2: Signer,
+    d3: Signer,
+    unknown: Signer,
 }
 
-fn problem(code: &str) -> Value {
-    let status = match code {
-        "E101" => 415,
-        "E102" => 413,
-        "E204" => 500,
-        _ => 400,
-    };
-    let body = format!(r#"{{"status":{status},"code":"{code}"}}"#);
-    json!({"error": code, "status": status, "body": body})
-}
-
-fn req_json(
-    id: &str,
-    desc: &str,
-    ct: &str,
-    h: &Http,
-    body: &[u8],
-    seal: Value,
-    exp: Value,
-) -> Value {
-    json!({
-        "id": id, "description": desc, "content_type": ct, "method": h.method,
-        "target": h.target, "envelopeq_content_type": h.content_type, "body": hex(body),
-        "seal": seal, "expected": exp,
+fn devices() -> Res<Devices> {
+    Ok(Devices {
+        d1: keypair("device 1", b"envelopeq device id")?,
+        d2: keypair("device 2", b"envelopeq device id")?,
+        d3: keypair("device 3", b"envelopeq device id")?,
+        unknown: keypair("device unknown", b"envelopeq device id")?,
     })
 }
 
-fn request_vectors(key: &ServerKey, ok: &Sealed) -> Res<Value> {
-    const CT: &str = "application/envelopeq-request";
-    let mut v = Vec::new();
+fn request_ok(key: &ServerKey, d: &Devices) -> Res<Sealed> {
+    let p = Plain::new("request-ok", Some(&d.d1), OK_BODY);
+    seal_request(
+        key,
+        &rnd("request-ok eseed", 64),
+        &OK_HTTP,
+        &p,
+        "request-ok",
+    )
+}
+
+/// A vector case: either a sealed envelope (`Plain`) or raw bytes.
+enum Body<'a> {
+    Sealed(Plain<'a>),
+    Raw(Vec<u8>),
+}
+
+fn case<'a>(
+    id: &'a str,
+    desc: &'a str,
+    h: Http<'a>,
+    body: Body<'a>,
+    req: bool,
+    expect: &'a str,
+) -> ReqCase<'a> {
+    ReqCase {
+        id,
+        desc,
+        content_type: REQ_CT,
+        h,
+        body,
+        signatures_required: req,
+        guard_available: true,
+        expect,
+    }
+}
+
+struct ReqCase<'a> {
+    id: &'a str,
+    desc: &'a str,
+    content_type: &'a str,
+    h: Http<'a>,
+    body: Body<'a>,
+    signatures_required: bool,
+    guard_available: bool,
+    expect: &'a str,
+}
+
+fn request_vectors(key: &ServerKey, d: &Devices) -> Res<Value> {
+    let long_ct = long_ct();
+    // d3's entry has an ECDSA key that is not a P-256 point; its device_id matches it.
+    let bad_ecdsa = [&[0x04u8][..], &[0u8; 64]].concat();
+    let d3_mldsa = d.d3.mldsa.verification_key.as_ref().to_vec();
+    let bad_id = device_id_of(&bad_ecdsa, &d3_mldsa);
+    let replayed = rnd("replayed request_id", 16);
+    let server = Server {
+        key,
+        devices: vec![
+            provided(&d.d1),
+            // The provider answers for d2's device_id with d1's keys.
+            Provided {
+                device_id: d.d2.id.clone(),
+                ..provided(&d.d1)
+            },
+            Provided {
+                device_id: bad_id.clone(),
+                ecdsa: bad_ecdsa,
+                mldsa: d3_mldsa,
+            },
+        ],
+        seen: vec![("unsigned".into(), replayed.clone())],
+    };
     let empty = Http {
         method: "PUT",
         target: "/v1/profile",
@@ -316,238 +650,490 @@ fn request_vectors(key: &ServerKey, ok: &Sealed) -> Res<Value> {
         target: "/v1/a/../b//c?q=%2F&Q=1",
         content_type: Some("text/plain; charset=utf-8"),
     };
-    for (id, desc, h, pt) in [
-        (
+    let long_target = format!("/{}", "a".repeat(8192));
+    let ok = request_ok(key, d)?;
+    let env = &ok.envelope;
+    let s1 = |id: &str| Plain::new(id, Some(&d.d1), OK_BODY);
+    let un = |id: &str| Plain::new(id, None, OK_BODY);
+    let other_body: &[u8] =
+        br#"{"amount":"9999.00","currency":"EUR","to":"DE89370400440532013000"}"#;
+    let sig_at = META + 16;
+
+    let cases: Vec<ReqCase> = vec![
+        case(
             "request-ok",
-            "JSON body with a query in the target.",
-            &OK_HTTP,
-            OK_PLAINTEXT,
+            "Signed request, JSON body, a query in the target.",
+            OK_HTTP,
+            Body::Sealed(s1("request-ok")),
+            true,
+            "ok",
         ),
-        (
+        case(
             "request-ok-empty",
-            "Empty plaintext, no EnvelopeQ-Content-Type: the smallest envelope (1159 bytes).",
-            &empty,
-            b"".as_slice(),
+            "Unsigned request with an empty body and no EnvelopeQ-Content-Type, to a service where signatures are optional: the smallest envelope that passes every check (1159 + 25 bytes).",
+            empty,
+            Body::Sealed(Plain::new("request-ok-empty", None, b"")),
+            false,
+            "ok",
         ),
-        (
+        case(
             "request-ok-raw-target",
             "Target and content type are bound byte-exact: no decoding, no dot-segment removal.",
-            &raw,
-            b"hello".as_slice(),
+            raw,
+            Body::Sealed(Plain::new("request-ok-raw-target", None, b"hello")),
+            false,
+            "ok",
         ),
-    ] {
-        let eseed = rnd(&format!("{id} eseed"), 64);
-        let s = seal_request(key, &eseed, h, pt)?;
-        if open_request(key, &s.envelope, h)? != pt {
-            return Err(format!("{id}: does not open").into());
-        }
-        let seal = json!({"eseed": hex(&eseed), "plaintext": hex(pt), "info": hex(&s.info), "aad": hex(&s.aad)});
-        v.push(req_json(
-            id,
-            desc,
-            CT,
-            h,
-            &s.envelope,
-            seal,
-            json!({"plaintext": hex(pt)}),
-        ));
-    }
-    if v[1]["body"].as_str().map(str::len) != Some(2 * (HDR + NENC + 16)) {
-        return Err("request-ok-empty: wrong length".into());
-    }
-    let big_pt = vec![0x61; SERVER_MAX_ENVELOPE + 1 - HDR - NENC - 16];
-    let big = seal_request(key, &rnd("request-e102 eseed", 64), &OK_HTTP, &big_pt)?.envelope;
-
-    let env = &ok.envelope;
-    let neg: Vec<(&str, &str, &str, Http, Vec<u8>, &str)> = vec![
-        (
-            "request-e101-content-type",
-            "Content-Type is not application/envelopeq-request.",
-            "application/octet-stream",
+        case(
+            "request-ok-skew",
+            "timestamp is now + SKEW: still accepted.",
             OK_HTTP,
-            env.clone(),
-            "E101",
+            Body::Sealed(Plain {
+                ts: NOW + SKEW,
+                ..s1("request-ok-skew")
+            }),
+            true,
+            "ok",
         ),
-        (
-            "request-e101-parameter",
-            "Content-Type has a parameter.",
-            "application/envelopeq-request; charset=utf-8",
+        case(
+            "request-ok-ecdsa-n-minus-s",
+            "Device ECDSA signature (r, n - s): also valid.",
             OK_HTTP,
-            env.clone(),
-            "E101",
+            Body::Sealed(Plain {
+                high_s: true,
+                ..s1("request-ok-ecdsa-n-minus-s")
+            }),
+            true,
+            "ok",
         ),
-        (
-            "request-e101-before-e103",
-            "Checks run in order: a wrong Content-Type is reported before a short body.",
-            "text/plain",
-            OK_HTTP,
-            env[..10].to_vec(),
-            "E101",
-        ),
-        (
+        // 1.3.5 steps 1 to 7
+        ReqCase {
+            content_type: "application/octet-stream",
+            ..case(
+                "request-e101-content-type",
+                "Content-Type is not application/envelopeq-request.",
+                OK_HTTP,
+                Body::Raw(env.clone()),
+                true,
+                "E101",
+            )
+        },
+        ReqCase {
+            content_type: "application/envelopeq-request; charset=utf-8",
+            ..case(
+                "request-e101-parameter",
+                "Content-Type has a parameter.",
+                OK_HTTP,
+                Body::Raw(env.clone()),
+                true,
+                "E101",
+            )
+        },
+        ReqCase {
+            content_type: "text/plain",
+            ..case(
+                "request-e101-before-e103",
+                "Checks run in order: a wrong Content-Type is reported before a short body.",
+                OK_HTTP,
+                Body::Raw(env[..10].to_vec()),
+                true,
+                "E101",
+            )
+        },
+        case(
             "request-e102-too-large",
-            "Body is one byte larger than the server's max_envelope_size (4096).",
-            CT,
+            "Body is one byte larger than the server's max_envelope_size (8192).",
             OK_HTTP,
-            big,
+            Body::Raw(vec![0x61; SERVER_MAX_ENVELOPE + 1]),
+            true,
             "E102",
         ),
-        (
+        case(
             "request-e103-short-header",
             "Body is shorter than the 23-byte header.",
-            CT,
             OK_HTTP,
-            env[..HDR - 1].to_vec(),
+            Body::Raw(env[..HDR - 1].to_vec()),
+            true,
             "E103",
         ),
-        (
+        case(
             "request-e103-short-suite",
             "Body is one byte shorter than 23 + Nenc + Nt for the suite.",
-            CT,
             OK_HTTP,
-            env[..HDR + NENC + 15].to_vec(),
+            Body::Raw(env[..HDR + NENC + 15].to_vec()),
+            true,
             "E103",
         ),
-        (
+        case(
             "request-e104-version",
             "Version byte is 0x02.",
-            CT,
             OK_HTTP,
-            [&[0x02], &env[1..]].concat(),
+            Body::Raw([&[0x02], &env[1..]].concat()),
+            true,
             "E104",
         ),
-        (
+        case(
             "request-e105-suite",
             "KEM ID is 0x0020, which is not a suite of 1.2.",
-            CT,
             OK_HTTP,
-            [&env[..17], &[0x00, 0x20], &env[19..]].concat(),
+            Body::Raw([&env[..17], &[0x00, 0x20], &env[19..]].concat()),
+            true,
             "E105",
         ),
-        (
+        case(
             "request-e106-method",
             "Method is 33 bytes.",
-            CT,
             Http {
                 method: "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG",
                 ..OK_HTTP
             },
-            env.clone(),
+            Body::Raw(env.clone()),
+            true,
             "E106",
         ),
-        (
-            "request-e106-content-type",
-            "EnvelopeQ-Content-Type is 257 bytes.",
-            CT,
+        case(
+            "request-e106-target",
+            "Target is 8193 bytes.",
             Http {
-                content_type: Some(LONG_CT),
+                target: &long_target,
                 ..OK_HTTP
             },
-            env.clone(),
+            Body::Raw(env.clone()),
+            true,
             "E106",
         ),
-        (
+        case(
+            "request-e106-content-type",
+            "EnvelopeQ-Content-Type is 257 bytes.",
+            Http {
+                content_type: Some(long_ct.as_str()),
+                ..OK_HTTP
+            },
+            Body::Raw(env.clone()),
+            true,
+            "E106",
+        ),
+        case(
             "request-e310-key-id",
             "key_id is not a key of the server.",
-            CT,
             OK_HTTP,
-            flip(env, 1),
+            Body::Raw(flip(env, 1)),
+            true,
             "E310",
         ),
-        (
+        case(
             "request-e201-ciphertext",
             "Last ciphertext byte changed.",
-            CT,
             OK_HTTP,
-            flip(env, env.len() - 1),
+            Body::Raw(flip(env, env.len() - 1)),
+            true,
             "E201",
         ),
-        (
+        case(
             "request-e201-enc",
             "First byte of enc changed.",
-            CT,
             OK_HTTP,
-            flip(env, HDR),
+            Body::Raw(flip(env, HDR)),
+            true,
             "E201",
         ),
-        (
+        case(
             "request-e201-target",
             "Envelope of request-ok received with another query.",
-            CT,
             Http {
                 target: "/v1/transfers?dry_run=0",
                 ..OK_HTTP
             },
-            env.clone(),
+            Body::Raw(env.clone()),
+            true,
             "E201",
         ),
-        (
+        case(
             "request-e201-method",
             "Envelope of request-ok received with another method.",
-            CT,
             Http {
                 method: "PUT",
                 ..OK_HTTP
             },
-            env.clone(),
+            Body::Raw(env.clone()),
+            true,
             "E201",
         ),
-        (
+        case(
             "request-e201-content-type",
             "Envelope of request-ok received without EnvelopeQ-Content-Type.",
-            CT,
             Http {
                 content_type: None,
                 ..OK_HTTP
             },
-            env.clone(),
+            Body::Raw(env.clone()),
+            true,
             "E201",
         ),
+        // 3.5 step 1
+        case(
+            "request-e401-short",
+            "Plaintext is 24 bytes, one shorter than an unsigned meta.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                truncate: Some(META - 1),
+                ..un("request-e401-short")
+            }),
+            false,
+            "E401",
+        ),
+        case(
+            "request-e401-kind",
+            "kind is 0x02.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                kind: 2,
+                ..un("request-e401-kind")
+            }),
+            false,
+            "E401",
+        ),
+        case(
+            "request-e401-signed-short",
+            "kind is 0x01 and the plaintext is 3413 bytes, one shorter than a signed meta.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                truncate: Some(SIGNED_META - 1),
+                ..s1("request-e401-signed-short")
+            }),
+            true,
+            "E401",
+        ),
+        case(
+            "request-e401-timestamp",
+            "timestamp is 2^63.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                ts: 1 << 63,
+                ..un("request-e401-timestamp")
+            }),
+            false,
+            "E401",
+        ),
+        // step 2
+        case(
+            "request-e402-past",
+            "timestamp is now - SKEW - 1.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                ts: NOW - SKEW - 1,
+                ..s1("request-e402-past")
+            }),
+            true,
+            "E402",
+        ),
+        case(
+            "request-e402-future",
+            "timestamp is now + SKEW + 1.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                ts: NOW + SKEW + 1,
+                ..s1("request-e402-future")
+            }),
+            true,
+            "E402",
+        ),
+        case(
+            "request-e402-before-e406",
+            "Checks run in order: a stale unsigned request to a service that requires signatures is E402.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                ts: NOW - SKEW - 1,
+                ..un("request-e402-before-e406")
+            }),
+            true,
+            "E402",
+        ),
+        // step 3
+        case(
+            "request-e406-unsigned",
+            "Unsigned request to a service that requires signatures.",
+            OK_HTTP,
+            Body::Sealed(un("request-e406-unsigned")),
+            true,
+            "E406",
+        ),
+        // step 4
+        case(
+            "request-e404-unknown-device",
+            "The DeviceKeyProvider has no keys for the device_id.",
+            OK_HTTP,
+            Body::Sealed(Plain::new(
+                "request-e404-unknown-device",
+                Some(&d.unknown),
+                OK_BODY,
+            )),
+            true,
+            "E404",
+        ),
+        case(
+            "request-e404-key-mismatch",
+            "The provider returns keys whose device_id is not the one in meta.",
+            OK_HTTP,
+            Body::Sealed(Plain::new(
+                "request-e404-key-mismatch",
+                Some(&d.d2),
+                OK_BODY,
+            )),
+            true,
+            "E404",
+        ),
+        case(
+            "request-e404-invalid-key",
+            "The provider returns an ECDSA key that is not a P-256 point.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                device_id: Some(bad_id.clone()),
+                ..Plain::new("request-e404-invalid-key", Some(&d.d3), OK_BODY)
+            }),
+            true,
+            "E404",
+        ),
+        case(
+            "request-e405-ecdsa",
+            "Last byte of sig_ecdsa changed.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                flip: Some(sig_at + 63),
+                ..s1("request-e405-ecdsa")
+            }),
+            true,
+            "E405",
+        ),
+        case(
+            "request-e405-mldsa",
+            "Last byte of sig_mldsa changed.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                flip: Some(SIGNED_META - 1),
+                ..s1("request-e405-mldsa")
+            }),
+            true,
+            "E405",
+        ),
+        case(
+            "request-e405-mldsa-context",
+            "ML-DSA signature made with the manifest context string.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                mldsa_ctx: MLDSA_CTX,
+                ..s1("request-e405-mldsa-context")
+            }),
+            true,
+            "E405",
+        ),
+        case(
+            "request-e405-body",
+            "The signatures cover another body than the one sent.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                signed_body: Some(other_body),
+                ..s1("request-e405-body")
+            }),
+            true,
+            "E405",
+        ),
+        // step 5
+        case(
+            "request-e403-replay",
+            "request_id is already in the ReplayGuard, in the unsigned partition: a request_id is unique across partitions.",
+            OK_HTTP,
+            Body::Sealed(Plain {
+                rid: replayed.clone(),
+                ..s1("request-e403-replay")
+            }),
+            true,
+            "E403",
+        ),
+        ReqCase {
+            guard_available: false,
+            ..case(
+                "request-e407-guard",
+                "The ReplayGuard is unavailable.",
+                OK_HTTP,
+                Body::Sealed(s1("request-e407-guard")),
+                true,
+                "E407",
+            )
+        },
     ];
-    for (id, desc, ct, h, body, code) in neg {
-        if code == "E201" && open_request(key, &body, &h).is_ok() {
-            return Err(format!("{id}: opens").into());
+
+    let mut v = Vec::new();
+    for c in cases {
+        let (body, seal) = match &c.body {
+            Body::Raw(b) => (b.clone(), Value::Null),
+            Body::Sealed(p) => {
+                let eseed = rnd(&format!("{} eseed", c.id), 64);
+                let s = seal_request(key, &eseed, &c.h, p, c.id)?;
+                let seal = json!({"eseed": hex(&eseed), "plaintext": hex(&s.plaintext), "info": hex(&s.info), "aad": hex(&s.aad)});
+                (s.envelope, seal)
+            }
+        };
+        let req = Req {
+            content_type: c.content_type,
+            h: c.h,
+            body: body.clone(),
+            signatures_required: c.signatures_required,
+            guard_available: c.guard_available,
+        };
+        let res = server_open(&server, &req);
+        let got = match &res {
+            Ok(_) => "ok",
+            Err(e) => e,
+        };
+        if got != c.expect {
+            return Err(format!(
+                "{}: reference server says {got}, case says {}",
+                c.id, c.expect
+            )
+            .into());
         }
-        v.push(req_json(
-            id,
-            desc,
-            ct,
-            &h,
-            &body,
-            Value::Null,
-            problem(code),
-        ));
+        if c.id == "request-ok" && body != *env {
+            return Err("request-ok: not the envelope the response vectors use".into());
+        }
+        if c.id == "request-ok-empty" && body.len() != HDR + NENC + 16 + META {
+            return Err("request-ok-empty: wrong length".into());
+        }
+        v.push(json!({
+            "id": c.id, "description": c.desc, "content_type": c.content_type, "method": c.h.method,
+            "target": c.h.target, "envelopeq_content_type": c.h.content_type, "body": hex(&body),
+            "device_signatures": if c.signatures_required { "required" } else { "optional" },
+            "replay_guard": if c.guard_available { "available" } else { "unavailable" },
+            "seal": seal, "expected": request_expected(&res),
+        }));
     }
-    let long_target = format!("/{}", "a".repeat(8192));
-    let h = Http {
-        target: &long_target,
-        ..OK_HTTP
-    };
-    v.push(req_json(
-        "request-e106-target",
-        "Target is 8193 bytes.",
-        CT,
-        &h,
-        env,
-        Value::Null,
-        problem("E106"),
-    ));
 
     Ok(json!({
         "version": 1,
         "group": "request",
         "service": SERVICE,
         "server": {
+            "now": NOW,
             "keys": [server_key_json(key)],
             "policy": {"suites": [hex(&SUITE)], "min_version": 1, "max_envelope_size": SERVER_MAX_ENVELOPE},
+            "devices": server.devices.iter().map(provided_json).collect::<Vec<_>>(),
+            "replay": server.seen.iter().map(|(p, r)| json!({"partition": p, "request_id": hex(r)})).collect::<Vec<_>>(),
         },
+        "device_keys": [key_json(&d.d1, "device_id"), key_json(&d.d2, "device_id"), key_json(&d.d3, "device_id"), key_json(&d.unknown, "device_id")],
         "vectors": v,
     }))
 }
 
-const LONG_CT: &str = "application/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// An `EnvelopeQ-Content-Type` of 257 bytes, one over the bound of 1.3.3 and 1.4.3.
+fn long_ct() -> String {
+    format!("application/{}", "a".repeat(245))
+}
 
-// ---- response (1.4) --------------------------------------------------------------------
+// ---- response (1.4, 2.6.2, 3.6.2, 3.8) -------------------------------------------------------
+
+const RESP_CT: &str = "application/envelopeq-response";
+const PROBLEM_CT: &str = "application/envelopeq-problem+json";
+const MAX_RESPONSE: usize = 16_777_216;
 
 fn response_key(req: &Sealed, nonce: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
     let kdf = TwoStageKdfAlgorithm::HkdfSha256;
@@ -560,178 +1146,456 @@ fn response_aad(status: u16, ct: Option<&str>) -> Res<Vec<u8>> {
     Ok([&status.to_be_bytes()[..], &lp(ct.unwrap_or("").as_bytes())?].concat())
 }
 
-fn open_response(req: &Sealed, body: &[u8], status: u16, ct: Option<&str>) -> Res<Vec<u8>> {
-    let (nonce, c) = body.split_at_checked(32).ok_or("short body")?;
-    let (k, n) = response_key(req, nonce)?;
-    C::aead_open(
-        AeadAlgorithm::Aes256Gcm,
-        &k,
-        &n,
-        &response_aad(status, ct)?,
-        c,
-    )
-    .map_err(err)
+fn seal_response(
+    req: &Sealed,
+    label: &str,
+    status: u16,
+    ct: Option<&str>,
+    pt: &[u8],
+) -> Res<(Vec<u8>, Value)> {
+    let nonce = rnd(&format!("{label} response_nonce"), 32);
+    let (k, n) = response_key(req, &nonce)?;
+    let aad = response_aad(status, ct)?;
+    let c = C::aead_seal(AeadAlgorithm::Aes256Gcm, &k, &n, &aad, pt).map_err(err)?;
+    let seal = json!({"response_nonce": hex(&nonce), "plaintext": hex(pt), "aead_key": hex(&k), "aead_nonce": hex(&n), "aad": hex(&aad)});
+    Ok(([nonce, c].concat(), seal))
+}
+
+/// Client state and settings for one response.
+#[derive(Clone, Copy)]
+struct Client {
+    max_response_size: usize,
+    now: u64,
+    elapsed: u64,
+    offset: i64,
+}
+
+const CLIENT: Client = Client {
+    max_response_size: MAX_RESPONSE,
+    now: NOW,
+    elapsed: 1,
+    offset: 0,
+};
+
+struct Resp<'a> {
+    status: u16,
+    content_type: &'a str,
+    ect: Option<&'a str>,
+    content_encoding: Option<&'a str>,
+    body: Vec<u8>,
+    client: Client,
+}
+
+/// The server code of an unencrypted error response (2.6.2 step 1).
+fn server_code(body: &[u8]) -> Option<String> {
+    if body.len() > 1024 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let code = v.as_object()?.get("code")?.as_str()?;
+    let b = code.as_bytes();
+    let ok = b.len() == 4
+        && b[0] == b'E'
+        && (b'1'..=b'4').contains(&b[1])
+        && b[2..].iter().all(u8::is_ascii_digit);
+    ok.then(|| code.to_string())
+}
+
+/// Reference client: 1.4.4, then 2.6.2 or 3.8.
+fn client_open(req: &Sealed, r: &Resp) -> Res<Value> {
+    let e = |code: &str| Ok(json!({"error": code}));
+    if r.content_type != RESP_CT {
+        let media = r.content_type.split(';').next().unwrap_or("").trim();
+        if media.eq_ignore_ascii_case("application/problem+json") {
+            return Ok(json!({"error": "E313", "server_code": server_code(&r.body)}));
+        }
+        return e("E108");
+    }
+    if r.content_encoding.is_some_and(|c| c != "identity") {
+        return e("E110");
+    }
+    if r.body.len() > r.client.max_response_size {
+        return e("E109");
+    }
+    if r.body.len() < 48 {
+        return e("E107");
+    }
+    if r.ect.unwrap_or("").len() > 256 {
+        return e("E106");
+    }
+    let (k, n) = response_key(req, &r.body[..32])?;
+    let aad = response_aad(r.status, r.ect)?;
+    let Ok(pt) = C::aead_open(AeadAlgorithm::Aes256Gcm, &k, &n, &aad, &r.body[32..]) else {
+        return e("E202");
+    };
+    if r.ect != Some(PROBLEM_CT) {
+        return Ok(json!({"plaintext": hex(&pt)}));
+    }
+    // 3.8: byte-exact one of the two forms, a code from E401 to E407, matching statuses.
+    let parsed: Option<(String, Option<u64>)> =
+        serde_json::from_slice::<Value>(&pt).ok().and_then(|v| {
+            let code = v.get("code")?.as_str()?.to_string();
+            Some((code, v.get("now").and_then(Value::as_u64)))
+        });
+    let Some((code, server_now)) = parsed else {
+        return e("E409");
+    };
+    let in_range = code.len() == 4 && ("E401"..="E407").contains(&code.as_str());
+    let canonical = problem_plaintext(&code, server_now.unwrap_or(0));
+    let now_ok = code != "E402" || server_now.is_some_and(|t| t < 1 << 63);
+    if !in_range || !now_ok || canonical.as_bytes() != pt || status_of(&code) != r.status {
+        return e("E409");
+    }
+    if code != "E402" {
+        return Ok(json!({"error": code, "authenticated": true}));
+    }
+    // 3.6.2: take the server's offset only for a fresh response and a sane value.
+    let new = i128::from(server_now.unwrap_or(0)) - i128::from(r.client.now);
+    let offset = if r.client.elapsed <= 10 && new.unsigned_abs() <= 1 << 32 {
+        i64::try_from(new)?
+    } else {
+        r.client.offset
+    };
+    Ok(json!({"error": code, "authenticated": true, "offset": offset}))
+}
+
+struct RespCase<'a> {
+    id: &'a str,
+    desc: &'a str,
+    r: Resp<'a>,
+    seal: Value,
+}
+
+#[allow(clippy::too_many_arguments, reason = "one row of the vector table")]
+fn sealed_case<'a>(
+    req: &Sealed,
+    id: &'a str,
+    desc: &'a str,
+    status: u16,
+    ect: Option<&'a str>,
+    pt: &[u8],
+    client: Client,
+) -> Res<RespCase<'a>> {
+    let (body, seal) = seal_response(req, id, status, ect, pt)?;
+    Ok(RespCase {
+        id,
+        desc,
+        r: Resp {
+            status,
+            content_type: RESP_CT,
+            ect,
+            content_encoding: None,
+            body,
+            client,
+        },
+        seal,
+    })
+}
+
+fn raw<'a>(
+    id: &'a str,
+    desc: &'a str,
+    status: u16,
+    ct: &'a str,
+    ect: Option<&'a str>,
+    body: Vec<u8>,
+) -> RespCase<'a> {
+    RespCase {
+        id,
+        desc,
+        r: Resp {
+            status,
+            content_type: ct,
+            ect,
+            content_encoding: None,
+            body,
+            client: CLIENT,
+        },
+        seal: Value::Null,
+    }
 }
 
 fn response_vectors(req: &Sealed) -> Res<Value> {
-    const CT: &str = "application/envelopeq-response";
-    let mut v = Vec::new();
-    let mut ok_bodies = Vec::new();
-    for (id, desc, status, ct, pt) in [
-        (
-            "response-ok",
-            "JSON body, status 200.",
-            200u16,
-            Some("application/json"),
-            br#"{"id":"tx_1","status":"accepted"}"#.as_slice(),
-        ),
-        (
-            "response-ok-empty",
-            "Status 404, empty plaintext, no EnvelopeQ-Content-Type: the smallest body (48 bytes).",
-            404,
-            None,
-            b"".as_slice(),
-        ),
-    ] {
-        let nonce = rnd(&format!("{id} response_nonce"), 32);
-        let (k, n) = response_key(req, &nonce)?;
-        let aad = response_aad(status, ct)?;
-        let body = [
-            nonce.clone(),
-            C::aead_seal(AeadAlgorithm::Aes256Gcm, &k, &n, &aad, pt).map_err(err)?,
-        ]
-        .concat();
-        if open_response(req, &body, status, ct)? != pt {
-            return Err(format!("{id}: does not open").into());
-        }
-        let seal = json!({"response_nonce": hex(&nonce), "plaintext": hex(pt), "aead_key": hex(&k), "aead_nonce": hex(&n), "aad": hex(&aad)});
-        v.push(json!({"id": id, "description": desc, "status": status, "content_type": CT, "envelopeq_content_type": ct, "body": hex(&body), "seal": seal, "expected": {"plaintext": hex(pt)}}));
-        ok_bodies.push(body);
-    }
-    let ok = &ok_bodies[0];
+    let long_ct = long_ct();
     let json_ct = Some("application/json");
     let problem_ct = "application/problem+json";
+    let mut cases: Vec<RespCase> = Vec::new();
+    let sealed = |id, desc, status, ect, pt: &[u8], client| {
+        sealed_case(req, id, desc, status, ect, pt, client)
+    };
+
+    let ok = sealed(
+        "response-ok",
+        "JSON body, status 200.",
+        200,
+        json_ct,
+        br#"{"id":"tx_1","status":"accepted"}"#,
+        CLIENT,
+    )?;
+    let ok_body = ok.r.body.clone();
+    let empty = sealed(
+        "response-ok-empty",
+        "Status 404, empty plaintext, no EnvelopeQ-Content-Type: the smallest body (48 bytes).",
+        404,
+        None,
+        b"",
+        CLIENT,
+    )?;
+    let empty_body = empty.r.body.clone();
+    cases.push(ok);
+    cases.push(empty);
+    let mut at_limit = sealed(
+        "response-ok-at-limit",
+        "Body is exactly max_response_size, and Content-Encoding is identity.",
+        200,
+        json_ct,
+        br#"{"id":"tx_1","status":"accepted"}"#,
+        CLIENT,
+    )?;
+    at_limit.r.client.max_response_size = at_limit.r.body.len();
+    at_limit.r.content_encoding = Some("identity");
+    cases.push(at_limit);
+    cases.push(sealed("response-ok-problem-case", "Inner content type differs from application/envelopeq-problem+json in case: an ordinary response, not 3.8.", 400, Some("Application/EnvelopeQ-Problem+JSON"), br#"{"status":400,"code":"E401"}"#, CLIENT)?);
+
+    // 1.4.4 and 2.6.2
+    cases.push(raw(
+        "response-e108-content-type",
+        "Content-Type is neither envelopeq-response nor problem+json.",
+        200,
+        "text/html",
+        json_ct,
+        ok_body.clone(),
+    ));
+    cases.push(raw(
+        "response-e313-code",
+        "Unencrypted error response with a server code.",
+        400,
+        problem_ct,
+        None,
+        br#"{"status":400,"code":"E201"}"#.to_vec(),
+    ));
+    cases.push(raw(
+        "response-e313-media-type",
+        "Media type compared case-insensitively, parameters ignored.",
+        400,
+        "Application/Problem+JSON; charset=utf-8",
+        None,
+        br#"{"status":400,"code":"E310"}"#.to_vec(),
+    ));
+    cases.push(raw(
+        "response-e313-bad-code",
+        "Code is not E, a digit from 1 to 4 and two more digits: no server code.",
+        400,
+        problem_ct,
+        None,
+        br#"{"status":400,"code":"E999"}"#.to_vec(),
+    ));
     let big_problem = format!(
         r#"{{"status":400,"code":"E201","pad":"{}"}}"#,
         "a".repeat(1000)
     );
-    let e313 = |code: Option<&str>| json!({"error": "E313", "server_code": code});
-    let e = |code: &str| json!({"error": code});
-    let neg: Vec<(&str, &str, u16, &str, Option<&str>, Vec<u8>, Value)> = vec![
-        (
-            "response-e108-content-type",
-            "Content-Type is neither envelopeq-response nor problem+json.",
-            200,
-            "text/html",
-            json_ct,
-            ok.clone(),
-            e("E108"),
-        ),
-        (
-            "response-e313-code",
-            "Unencrypted error response with a server code.",
-            400,
-            problem_ct,
-            None,
-            br#"{"status":400,"code":"E201"}"#.to_vec(),
-            e313(Some("E201")),
-        ),
-        (
-            "response-e313-media-type",
-            "Media type compared case-insensitively, parameters ignored.",
-            400,
-            "Application/Problem+JSON; charset=utf-8",
-            None,
-            br#"{"status":400,"code":"E310"}"#.to_vec(),
-            e313(Some("E310")),
-        ),
-        (
-            "response-e313-bad-code",
-            "Code is not E, a digit from 1 to 4 and two more digits: no server code.",
-            400,
-            problem_ct,
-            None,
-            br#"{"status":400,"code":"E999"}"#.to_vec(),
-            e313(None),
-        ),
-        (
-            "response-e313-too-long",
-            "Body is longer than 1024 bytes: no server code.",
-            400,
-            problem_ct,
-            None,
-            big_problem.into_bytes(),
-            e313(None),
-        ),
-        (
-            "response-e313-not-json",
-            "Body is not JSON: no server code.",
-            500,
-            problem_ct,
-            None,
-            b"Internal Server Error".to_vec(),
-            e313(None),
-        ),
-        (
-            "response-e107-short",
-            "Body is one byte shorter than L + Nt (48).",
-            200,
-            CT,
-            json_ct,
-            ok_bodies[1][..47].to_vec(),
-            e("E107"),
-        ),
-        (
-            "response-e106-content-type",
-            "EnvelopeQ-Content-Type is 257 bytes.",
-            200,
-            CT,
-            Some(LONG_CT),
-            ok.clone(),
-            e("E106"),
-        ),
-        (
-            "response-e202-ciphertext",
-            "Last ciphertext byte changed.",
-            200,
-            CT,
-            json_ct,
-            flip(ok, ok.len() - 1),
-            e("E202"),
-        ),
-        (
-            "response-e202-nonce",
-            "First byte of response_nonce changed.",
-            200,
-            CT,
-            json_ct,
-            flip(ok, 0),
-            e("E202"),
-        ),
-        (
-            "response-e202-status",
-            "Body of response-ok received with status 201.",
-            201,
-            CT,
-            json_ct,
-            ok.clone(),
-            e("E202"),
-        ),
-        (
-            "response-e202-content-type",
-            "Body of response-ok received with another EnvelopeQ-Content-Type.",
-            200,
-            CT,
-            Some("text/plain"),
-            ok.clone(),
-            e("E202"),
-        ),
-    ];
-    for (id, desc, status, ct, ect, body, exp) in neg {
-        if exp["error"] == "E202" && open_response(req, &body, status, ect).is_ok() {
-            return Err(format!("{id}: opens").into());
+    cases.push(raw(
+        "response-e313-too-long",
+        "Body is longer than 1024 bytes: no server code.",
+        400,
+        problem_ct,
+        None,
+        big_problem.into_bytes(),
+    ));
+    cases.push(raw(
+        "response-e313-not-json",
+        "Body is not JSON: no server code.",
+        500,
+        problem_ct,
+        None,
+        b"Internal Server Error".to_vec(),
+    ));
+    let mut gzip = raw(
+        "response-e110-gzip",
+        "Content-Encoding is gzip.",
+        200,
+        RESP_CT,
+        json_ct,
+        ok_body.clone(),
+    );
+    gzip.r.content_encoding = Some("gzip");
+    cases.push(gzip);
+    let mut gzip_big = raw(
+        "response-e110-before-e109",
+        "Checks run in order: a content coding is reported before a body that is too large.",
+        200,
+        RESP_CT,
+        json_ct,
+        ok_body.clone(),
+    );
+    gzip_big.r.content_encoding = Some("gzip");
+    gzip_big.r.client.max_response_size = ok_body.len() - 1;
+    cases.push(gzip_big);
+    let mut too_big = raw(
+        "response-e109-too-large",
+        "Body is one byte larger than max_response_size.",
+        200,
+        RESP_CT,
+        json_ct,
+        ok_body.clone(),
+    );
+    too_big.r.client.max_response_size = ok_body.len() - 1;
+    cases.push(too_big);
+    cases.push(raw(
+        "response-e107-short",
+        "Body is one byte shorter than L + Nt (48).",
+        200,
+        RESP_CT,
+        json_ct,
+        empty_body[..47].to_vec(),
+    ));
+    cases.push(raw(
+        "response-e106-content-type",
+        "EnvelopeQ-Content-Type is 257 bytes.",
+        200,
+        RESP_CT,
+        Some(long_ct.as_str()),
+        ok_body.clone(),
+    ));
+    cases.push(raw(
+        "response-e202-ciphertext",
+        "Last ciphertext byte changed.",
+        200,
+        RESP_CT,
+        json_ct,
+        flip(&ok_body, ok_body.len() - 1),
+    ));
+    cases.push(raw(
+        "response-e202-nonce",
+        "First byte of response_nonce changed.",
+        200,
+        RESP_CT,
+        json_ct,
+        flip(&ok_body, 0),
+    ));
+    cases.push(raw(
+        "response-e202-status",
+        "Body of response-ok received with status 201.",
+        201,
+        RESP_CT,
+        json_ct,
+        ok_body.clone(),
+    ));
+    cases.push(raw(
+        "response-e202-content-type",
+        "Body of response-ok received with another EnvelopeQ-Content-Type.",
+        200,
+        RESP_CT,
+        Some("text/plain"),
+        ok_body.clone(),
+    ));
+
+    // 3.8 and 3.6.2
+    let p = Some(PROBLEM_CT);
+    cases.push(sealed(
+        "response-problem-e403",
+        "Encrypted error response E403: the client fails with E403, authenticated.",
+        409,
+        p,
+        br#"{"status":409,"code":"E403"}"#,
+        CLIENT,
+    )?);
+    let skewed = problem_plaintext("E402", NOW + 1000);
+    cases.push(sealed("response-problem-e402-offset", "Encrypted E402 that arrives 2 seconds after the request: offset becomes server now - client now.", 400, p, skewed.as_bytes(), Client { elapsed: 2, ..CLIENT })?);
+    cases.push(sealed(
+        "response-problem-e402-late",
+        "Encrypted E402 that arrives 11 seconds after the request: the old offset is kept.",
+        400,
+        p,
+        skewed.as_bytes(),
+        Client {
+            elapsed: 11,
+            offset: -5,
+            ..CLIENT
+        },
+    )?);
+    let far = problem_plaintext("E402", NOW + (1 << 32) + 1);
+    cases.push(sealed(
+        "response-problem-e402-far",
+        "Encrypted E402 whose offset would be 2^32 + 1 seconds: the old offset is kept.",
+        400,
+        p,
+        far.as_bytes(),
+        CLIENT,
+    )?);
+    cases.push(sealed(
+        "response-e409-status",
+        "Encrypted E403 with status 400 in the plaintext and in HTTP, not 409.",
+        400,
+        p,
+        br#"{"status":400,"code":"E403"}"#,
+        CLIENT,
+    )?);
+    cases.push(sealed(
+        "response-e409-http-status",
+        "Encrypted E403 whose HTTP status is 400 while the plaintext says 409.",
+        400,
+        p,
+        br#"{"status":409,"code":"E403"}"#,
+        CLIENT,
+    )?);
+    cases.push(sealed(
+        "response-e409-whitespace",
+        "Encrypted E403 with a space after a colon: not byte-exact.",
+        409,
+        p,
+        br#"{"status": 409,"code":"E403"}"#,
+        CLIENT,
+    )?);
+    cases.push(sealed(
+        "response-e409-code",
+        "Encrypted error response with E201, outside E401 to E407.",
+        400,
+        p,
+        br#"{"status":400,"code":"E201"}"#,
+        CLIENT,
+    )?);
+    cases.push(sealed(
+        "response-e409-no-now",
+        "Encrypted E402 without now.",
+        400,
+        p,
+        br#"{"status":400,"code":"E402"}"#,
+        CLIENT,
+    )?);
+    cases.push(sealed(
+        "response-e409-now-range",
+        "Encrypted E402 whose now is 2^63.",
+        400,
+        p,
+        problem_plaintext("E402", 1 << 63).as_bytes(),
+        CLIENT,
+    )?);
+
+    let mut v = Vec::new();
+    for c in cases {
+        let expected = client_open(req, &c.r)?;
+        let positive = expected.get("plaintext").is_some();
+        if positive && c.seal.is_null() {
+            return Err(format!("{}: positive without seal inputs", c.id).into());
         }
-        v.push(json!({"id": id, "description": desc, "status": status, "content_type": ct, "envelopeq_content_type": ect, "body": hex(&body), "seal": null, "expected": exp}));
+        let prefix_ok = match expected["error"].as_str() {
+            None => c.id.starts_with("response-ok"),
+            Some(_) if expected["authenticated"] == true => c.id.starts_with("response-problem"),
+            Some(code) => {
+                c.id.starts_with(&format!("response-{}", code.to_lowercase()))
+            }
+        };
+        if !prefix_ok {
+            return Err(format!("{}: reference client says {expected}", c.id).into());
+        }
+        let r = &c.r;
+        v.push(json!({
+            "id": c.id, "description": c.desc, "status": r.status, "content_type": r.content_type,
+            "envelopeq_content_type": r.ect, "content_encoding": r.content_encoding, "body": hex(&r.body),
+            "client": {"max_response_size": r.client.max_response_size, "now": r.client.now, "elapsed": r.client.elapsed, "offset": r.client.offset},
+            "seal": c.seal, "expected": expected,
+        }));
     }
     Ok(json!({
         "version": 1,
@@ -753,13 +1617,18 @@ struct Signer {
 }
 
 fn signer(label: &str) -> Res<Signer> {
+    keypair(label, b"envelopeq signer")
+}
+
+/// An ECDSA P-256 and ML-DSA-65 key pair with its ID (2.2 for signers, 3.1 for devices).
+fn keypair(label: &str, id_label: &[u8]) -> Res<Signer> {
     let ecdsa_sk_bytes = rnd32(&format!("{label} ecdsa"));
     let ecdsa_sk = p256::PrivateKey::try_from(&ecdsa_sk_bytes).map_err(err)?;
     let ecdsa_pk = [&[0x04][..], &ecdsa_sk.public_key().map_err(err)?.0].concat();
     let mldsa_seed = rnd32(&format!("{label} ml-dsa"));
     let mldsa = ml_dsa_65::generate_key_pair(mldsa_seed);
     let vk = mldsa.verification_key.as_ref();
-    let id = sha256(&[b"envelopeq signer".as_slice(), &[0], &ecdsa_pk, vk].concat())[..16].to_vec();
+    let id = sha256(&[id_label, &[0], &ecdsa_pk, vk].concat())[..16].to_vec();
     Ok(Signer {
         ecdsa_sk_bytes,
         ecdsa_sk,
@@ -771,8 +1640,12 @@ fn signer(label: &str) -> Res<Signer> {
 }
 
 fn signer_json(s: &Signer) -> Value {
+    key_json(s, "signer_id")
+}
+
+fn key_json(s: &Signer, id_name: &str) -> Value {
     json!({
-        "signer_id": hex(&s.id),
+        id_name: hex(&s.id),
         "ecdsa_private_key": hex(&s.ecdsa_sk_bytes),
         "ecdsa_public_key": hex(&s.ecdsa_pk),
         "mldsa_seed": hex(&s.mldsa_seed),
@@ -837,18 +1710,22 @@ fn tbs(payload: &[u8]) -> Vec<u8> {
 
 /// Sign (2.3.2): `payload || sig_ecdsa || sig_mldsa`.
 fn sign(s: &Signer, payload: &[u8], mldsa_ctx: &[u8], label: &str) -> Res<Vec<u8>> {
-    let tbs = tbs(payload);
+    Ok([payload, &sign_raw(s, &tbs(payload), mldsa_ctx, label)?].concat())
+}
+
+/// `sig_ecdsa || sig_mldsa` over `tbs` (2.3.2, 3.3).
+fn sign_raw(s: &Signer, tbs: &[u8], mldsa_ctx: &[u8], label: &str) -> Res<Vec<u8>> {
     let mut k = Fixed(rnd(&format!("{label} ecdsa k"), 32));
-    let sig = p256::rand::sign(DigestAlgorithm::Sha256, &tbs, &s.ecdsa_sk, &mut k).map_err(err)?;
+    let sig = p256::rand::sign(DigestAlgorithm::Sha256, tbs, &s.ecdsa_sk, &mut k).map_err(err)?;
     let (r, sv) = sig.as_bytes();
     let ml = ml_dsa_65::sign(
         &s.mldsa.signing_key,
-        &tbs,
+        tbs,
         mldsa_ctx,
         rnd32(&format!("{label} ml-dsa")),
     )
     .map_err(err)?;
-    Ok([payload, r, sv, ml.as_ref()].concat())
+    Ok([&r[..], &sv[..], ml.as_ref()].concat())
 }
 
 /// Step 3 of 2.3.3: both signatures verify. The generator's check of every vector.
@@ -857,28 +1734,35 @@ fn verify(s: &Signer, manifest: &[u8]) -> bool {
         return false;
     };
     let (payload, sigs) = manifest.split_at(split);
-    let (Ok(r), Ok(sv), Ok(ml)) = (
-        sigs[..32].try_into(),
-        sigs[32..64].try_into(),
-        sigs[64..].try_into(),
+    let vk = s.mldsa.verification_key.as_ref();
+    verify_raw(&s.ecdsa_pk, vk, &tbs(payload), MLDSA_CTX, sigs)
+}
+
+/// Both signatures of `sigs` (`sig_ecdsa || sig_mldsa`) verify over `tbs` (2.3.2, 3.3).
+fn verify_raw(ecdsa_pk: &[u8], mldsa_pk: &[u8], tbs: &[u8], mldsa_ctx: &[u8], sigs: &[u8]) -> bool {
+    let (Some(point), Ok(vk), Ok(r), Ok(sv), Ok(ml)) = (
+        ecdsa_pk.get(1..),
+        <[u8; 1952]>::try_from(mldsa_pk),
+        sigs.get(..32).unwrap_or_default().try_into(),
+        sigs.get(32..64).unwrap_or_default().try_into(),
+        sigs.get(64..).unwrap_or_default().try_into(),
     ) else {
         return false;
     };
-    let Ok(pk) = p256::PublicKey::try_from(&s.ecdsa_pk[1..].try_into().unwrap_or([0; 64])) else {
+    let Ok(pk) = p256::PublicKey::try_from(point) else {
         return false;
     };
-    let tbs = tbs(payload);
     p256::verify(
         DigestAlgorithm::Sha256,
-        &tbs,
+        tbs,
         &p256::Signature::from_raw(r, sv),
         &pk,
     )
     .is_ok()
         && ml_dsa_65::verify(
-            &s.mldsa.verification_key,
-            &tbs,
-            MLDSA_CTX,
+            &ml_dsa_65::MLDSA65VerificationKey::new(vk),
+            tbs,
+            mldsa_ctx,
             &MLDSASignature::new(ml),
         )
         .is_ok()

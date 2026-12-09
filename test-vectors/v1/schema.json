@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "EnvelopeQ test vectors, format version 1",
-  "description": "One file per group. Defined in spec/04-test-vectors.md. Byte strings are lowercase hex.",
+  "description": "One file per group. Defined in spec/05-test-vectors.md. Byte strings are lowercase hex.",
   "oneOf": [
     { "$ref": "#/$defs/requestFile" },
     { "$ref": "#/$defs/responseFile" },
@@ -16,6 +16,29 @@
     "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
     "time": { "type": "integer", "minimum": 0 },
     "header": { "type": ["string", "null"], "description": "Header value, or null if the header is absent." },
+    "problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "status", "problem"],
+      "description": "A check of 3.5 failed: the server sends this plaintext in an encrypted error response (3.8).",
+      "properties": {
+        "error": { "type": "string", "pattern": "^E40[1-7]$" },
+        "status": { "enum": [400, 403, 409, 503] },
+        "problem": { "type": "string" }
+      }
+    },
+    "deviceKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "ecdsa_private_key", "ecdsa_public_key", "mldsa_seed", "mldsa_public_key"],
+      "properties": {
+        "device_id": { "$ref": "#/$defs/hex16" },
+        "ecdsa_private_key": { "$ref": "#/$defs/hex32" },
+        "ecdsa_public_key": { "type": "string", "pattern": "^04[0-9a-f]{128}$" },
+        "mldsa_seed": { "$ref": "#/$defs/hex32" },
+        "mldsa_public_key": { "type": "string", "pattern": "^[0-9a-f]{3904}$" }
+      }
+    },
     "plaintextResult": {
       "type": "object",
       "additionalProperties": false,
@@ -37,7 +60,7 @@
     "requestFile": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["version", "group", "service", "server", "vectors"],
+      "required": ["version", "group", "service", "server", "device_keys", "vectors"],
       "properties": {
         "version": { "const": 1 },
         "group": { "const": "request" },
@@ -45,8 +68,36 @@
         "server": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["keys", "policy"],
+          "required": ["now", "keys", "policy", "devices", "replay"],
           "properties": {
+            "now": { "$ref": "#/$defs/time" },
+            "devices": {
+              "description": "What the DeviceKeyProvider (3.7.3) returns for each device_id; an entry may be wrong on purpose.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["device_id", "ecdsa_public_key", "mldsa_public_key"],
+                "properties": {
+                  "device_id": { "$ref": "#/$defs/hex16" },
+                  "ecdsa_public_key": { "$ref": "#/$defs/hex" },
+                  "mldsa_public_key": { "$ref": "#/$defs/hex" }
+                }
+              }
+            },
+            "replay": {
+              "description": "Entries already in the ReplayGuard (3.7.2) before each vector.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["partition", "request_id"],
+                "properties": {
+                  "partition": { "type": "string", "pattern": "^(unsigned|[0-9a-f]{32})$" },
+                  "request_id": { "$ref": "#/$defs/hex16" }
+                }
+              }
+            },
             "keys": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/serverKey" } },
             "policy": {
               "type": "object",
@@ -60,13 +111,14 @@
             }
           }
         },
+        "device_keys": { "type": "array", "items": { "$ref": "#/$defs/deviceKey" } },
         "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/requestVector" } }
       }
     },
     "requestVector": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "description", "content_type", "method", "target", "envelopeq_content_type", "body", "seal", "expected"],
+      "required": ["id", "description", "content_type", "method", "target", "envelopeq_content_type", "body", "device_signatures", "replay_guard", "seal", "expected"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "description": { "type": "string", "minLength": 1 },
@@ -75,6 +127,8 @@
         "target": { "type": "string" },
         "envelopeq_content_type": { "$ref": "#/$defs/header" },
         "body": { "$ref": "#/$defs/hex" },
+        "device_signatures": { "enum": ["required", "optional"] },
+        "replay_guard": { "enum": ["available", "unavailable"] },
         "seal": {
           "oneOf": [
             { "type": "null" },
@@ -93,23 +147,32 @@
         },
         "expected": {
           "oneOf": [
-            { "$ref": "#/$defs/plaintextResult" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["plaintext", "body", "device_id"],
+              "properties": {
+                "plaintext": { "$ref": "#/$defs/hex" },
+                "body": { "$ref": "#/$defs/hex" },
+                "device_id": { "oneOf": [{ "$ref": "#/$defs/hex16" }, { "type": "null" }] }
+              }
+            },
             {
               "type": "object",
               "additionalProperties": false,
               "required": ["error", "status", "body"],
               "properties": {
-                "error": { "$ref": "#/$defs/code" },
+                "error": { "$ref": "#/$defs/code", "not": { "type": "string", "pattern": "^E4" } },
                 "status": { "type": "integer", "minimum": 400, "maximum": 599 },
                 "body": { "type": "string" }
               }
-            }
+            },
+            { "$ref": "#/$defs/problem" }
           ]
         }
       },
-      "if": { "properties": { "expected": { "required": ["plaintext"] } } },
-      "then": { "properties": { "seal": { "type": "object" } } },
-      "else": { "properties": { "seal": { "type": "null" } } }
+      "if": { "properties": { "expected": { "type": "object", "required": ["plaintext"] } } },
+      "then": { "properties": { "seal": { "type": "object" } } }
     },
 
     "responseFile": {
@@ -135,14 +198,27 @@
     "responseVector": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "description", "status", "content_type", "envelopeq_content_type", "body", "seal", "expected"],
+      "required": ["id", "description", "status", "content_type", "envelopeq_content_type", "content_encoding", "body", "client", "seal", "expected"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "description": { "type": "string", "minLength": 1 },
         "status": { "type": "integer", "minimum": 100, "maximum": 599 },
         "content_type": { "type": "string" },
         "envelopeq_content_type": { "$ref": "#/$defs/header" },
+        "content_encoding": { "$ref": "#/$defs/header" },
         "body": { "$ref": "#/$defs/hex" },
+        "client": {
+          "description": "Client setting and state: max_response_size (1.4.4), the time the response arrives, seconds since the request was sent, and the offset before the response (3.6.2).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["max_response_size", "now", "elapsed", "offset"],
+          "properties": {
+            "max_response_size": { "type": "integer", "minimum": 1 },
+            "now": { "$ref": "#/$defs/time" },
+            "elapsed": { "type": "integer", "minimum": 0 },
+            "offset": { "type": "integer" }
+          }
+        },
         "seal": {
           "oneOf": [
             { "type": "null" },
@@ -177,13 +253,23 @@
               "additionalProperties": false,
               "required": ["error"],
               "properties": { "error": { "$ref": "#/$defs/code", "not": { "const": "E313" } } }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["error", "authenticated"],
+              "description": "An encrypted error response (3.8): the server's code, authenticated, and for E402 the new offset.",
+              "properties": {
+                "error": { "type": "string", "pattern": "^E40[1-7]$" },
+                "authenticated": { "const": true },
+                "offset": { "type": "integer" }
+              }
             }
           ]
         }
       },
-      "if": { "properties": { "expected": { "required": ["plaintext"] } } },
-      "then": { "properties": { "seal": { "type": "object" } } },
-      "else": { "properties": { "seal": { "type": "null" } } }
+      "if": { "properties": { "expected": { "type": "object", "required": ["plaintext"] } } },
+      "then": { "properties": { "seal": { "type": "object" } } }
     },
 
     "signer": {

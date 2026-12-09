@@ -14,7 +14,7 @@
 *.dylib binary
 *.dll binary
 *.wasm binary
-# Written by tools/vectorgen, never by hand (spec/04-test-vectors.md).
+# Written by tools/vectorgen, never by hand (spec/05-test-vectors.md).
 test-vectors/v1/request.json linguist-generated=true
 test-vectors/v1/response.json linguist-generated=true
 test-vectors/v1/manifest.json linguist-generated=true

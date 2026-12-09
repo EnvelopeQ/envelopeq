@@ -1,4 +1,4 @@
-// Every vector file in test-vectors/v1 matches the vector schema (spec/04-test-vectors.md).
+// Every vector file in test-vectors/v1 matches the vector schema (spec/05-test-vectors.md).
 // That the files equal the generator output is checked by `cargo run -p envelopeq-vectorgen -- --check`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
