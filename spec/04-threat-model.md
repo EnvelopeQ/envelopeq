@@ -1,6 +1,7 @@
 # 4. Threat model
 
-Status: draft (format version 1). Decision record: `docs/adr/0004-threat-model-scope.md`.
+Status: draft (format version 1). Decision records: `docs/adr/0004-threat-model-scope.md`,
+`docs/adr/0005-close-threat-model-gaps.md`.
 
 This chapter says what EnvelopeQ protects, from whom, and how. Every threat has a
 countermeasure in chapters 1 to 3, or is listed as out of scope (4.6) or as an accepted
@@ -72,9 +73,10 @@ spec, not a requirement; its protection holds only where it is implemented.
 | TM06 | Read or change a response body. | T1 | Response envelope with a key from the request context. | 1.4 | E202 |
 | TM07 | Move a response to another request, or change its status or content type. | T1 | The key depends on the request's `ctx` and `enc`; `resp_aad` binds status and content type. | 1.4.2, 1.4.3 | E202 |
 | TM08 | Send a request or response unencrypted. | T1 | The client fails closed; a protected route rejects a request without an envelope; the client accepts only the envelope response type. | 2.3.4, 3.4, 1.4.4 | E101, E108, E313 |
-| TM09 | Crash or exhaust a parser with malformed input. | T1, T3 | Size and bounds checks before any cryptography; size limits apply before the body is read for requests, manifests and unencrypted error responses. The client has no limit for response envelopes yet (G1). | 1.3.5, 1.4.4, 2.3.3 step 1, 2.6.2 | E102, E103, E106, E107, E301 |
+| TM09 | Crash or exhaust a parser with malformed input. | T1, T3 | Size and bounds checks before any cryptography; size limits apply before the body is read for requests, response envelopes (`max_response_size`, no content coding), manifests and unencrypted error responses. | 1.3.5, 1.4.4, 2.3.3 step 1, 2.6.2 | E102, E103, E106, E107, E109, E110, E301 |
 | TM10 | Learn which open step failed. | T3 | One code for KEM and AEAD failures, with no difference in timing; the server does not say which signature failed. | 2.5, 3.5 | - |
 | TM11 | Weak or repeated randomness. | - | A failed random source stops the operation with E204; `response_nonce` and `request_id` are fresh. | 1.4.2, 2.5, 3.2 | - |
+| TM31 | Answer a sealed request with a plaintext 3xx: a 307 or 308 makes the client resend the envelope to another server; a 301, 302 or 303 makes many clients send a request without an envelope, with its cookies and tokens, to a target the attacker chose. | T1 | The client and the integrations never follow a redirect for a sealed request, and never treat `Location` as trusted; a 3xx without a response envelope fails. | 1.4.4 | - (integration test: E108, E313, and a valid 3xx envelope whose `Location` is not followed) |
 
 ### 4.4.2 Server keys and policy
 
@@ -108,7 +110,7 @@ spec, not a requirement; its protection holds only where it is implemented.
 
 | ID | Threat | By | Countermeasure | Spec | Vectors |
 | --- | --- | --- | --- | --- | --- |
-| TM30 | Keys, bodies or envelopes in logs, error messages or telemetry. | T6 | Error bodies contain no part of the request (spec). No logging of keys or bodies, and zeroizing after use, are project rules only (conventions, security checklist), not yet in the spec (G3). | 2.6.1, 3.8 | - |
+| TM30 | Keys, bodies or envelopes in logs, error messages or telemetry. | T6 | Error bodies contain no part of the request. Every implementation overwrites keys, secrets and plaintexts after use, and never writes them or whole envelopes to logs, error messages, telemetry or crash reports. | 1.7, 2.6.1, 3.8 | - (review and integration test) |
 
 ## 4.5 Metadata that stays visible
 
@@ -123,7 +125,7 @@ EnvelopeQ protects bodies, not HTTP metadata. A T1 or T2 attacker sees all of th
 Headers other than `EnvelopeQ-Content-Type`, in requests and responses, are neither
 confidential nor protected against change. An intermediary can add or change `Set-Cookie`,
 `Location`, `Cache-Control` or any other header on a valid response. It can also replace a
-response with a plaintext redirect (G2).
+response with a plaintext redirect, which the client does not follow (TM31).
 
 Applications MUST NOT put secrets in the target or the query. Bearer tokens and cookies in
 headers rely on TLS for confidentiality. On a `required` service, a stolen token alone is
@@ -164,11 +166,13 @@ target and content type are protected against change (TM04), not against reading
 
 ## 4.8 Open gaps
 
-Gaps found while writing this chapter. Each one needs a spec change; until then it is an
-accepted risk.
+None. A gap found later is listed here, with a proposed fix, until a spec change closes it;
+until then it is an accepted risk.
 
-| ID | Gap | Proposed fix |
+Closed gaps:
+
+| ID | Gap | Closed by |
 | --- | --- | --- |
-| G1 | The client has no maximum size for a response envelope (1.4.4). A T1 attacker can send a very large response that the client buffers before the AEAD check. | A client `max_response_size`, checked before the body is read, with a new code. |
-| G2 | Nothing tells integrations to turn off automatic redirects for sealed requests. A plaintext 307 or 308 from a T1 attacker makes the HTTP client resend the envelope to another server. | Integrations disable redirect-following for sealed requests; a 3xx without an envelope is E108. |
-| G3 | Zeroizing `ctx`, the exported response secret and plaintexts, and never logging them (including in crash reports), are project rules, not spec requirements. | A MUST in the spec for every implementation. |
+| G1 | The client had no maximum size for a response envelope. | `max_response_size`, E109 and E110 (1.4.4, ADR 0005 D1); TM09. |
+| G2 | Nothing told integrations to turn off automatic redirects for sealed requests. | 1.4.4 (ADR 0005 D2); TM31. |
+| G3 | Zeroizing secrets and never logging them were project rules, not spec requirements. | 1.7 (ADR 0005 D3); TM30. |
