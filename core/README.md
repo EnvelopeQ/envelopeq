@@ -15,7 +15,9 @@ policy, device signatures.
   return the format codes (E102 to E107, E401).
 - `crypto`: HPKE seal and open of a request (`spec/01-envelope.md` 1.3.4, 1.3.5 step 7) with
   `hpke-rs` over libcrux (ADR 0007), and the secret exported for the response (1.4.2).
-  Every open failure is E201 and takes the same steps (2.5).
+  Every open failure is E201 and takes the same steps (2.5). Seal and open of the response
+  (1.4.2 to 1.4.4) with HKDF and AES-256-GCM through the same crate: the client checks run
+  in the order of 1.4.4 (E313, E108, E110, E109, E107, E106) and every open failure is E202.
 - `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
   short fixed text that never contains input bytes.
 

@@ -1,12 +1,13 @@
-//! HPKE seal and open of a request (spec 1.3.4, 1.3.5 step 7) and the secret exported for
-//! the response (1.4.2). HPKE is `hpke-rs` over the libcrux primitives (ADR 0007).
+//! HPKE seal and open of a request (spec 1.3.4, 1.3.5 step 7), and seal and open of its
+//! response with a key derived from the request context (1.4.2 to 1.4.4). HPKE, HKDF and the
+//! AEAD are `hpke-rs` over the libcrux primitives (ADR 0007).
 
 use core::fmt;
 
 use hpke_rs::{Hpke, HpkeError, HpkePublicKey, Mode};
 use hpke_rs_crypto::{
     HpkeCrypto,
-    types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm},
+    types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm, TwoStageKdfAlgorithm},
 };
 use hpke_rs_libcrux::HpkeLibcrux;
 use rand::{TryCryptoRng, TryRng};
@@ -14,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     BoundValues, EnvelopeError, HDR_LEN, KEY_ID_LEN, MAX_ENVELOPE_SIZE, RequestParts, Result,
-    Suite, encode_header, info,
+    Suite, encode_header, info, parse_response, response_aad,
 };
 
 /// Exporter context of the response secret (1.4.2).
@@ -151,6 +152,150 @@ pub fn open(
         secret: Zeroizing::new(secret),
     };
     Ok((plaintext, context))
+}
+
+/// `aead_key` and `aead_nonce` of a response (1.4.2), overwritten on drop (1.7 rule 1).
+struct ResponseKey {
+    aead: AeadAlgorithm,
+    key: Zeroizing<Vec<u8>>,
+    nonce: Zeroizing<Vec<u8>>,
+}
+
+/// Derives the response key and nonce of 1.4.2 from the request context and `response_nonce`.
+/// The steps cannot fail for a suite of 1.2; if one ever did, the result is `err`.
+fn derive(ctx: &RequestContext, response_nonce: &[u8], err: EnvelopeError) -> Result<ResponseKey> {
+    type C = HpkeLibcrux<NoRng>;
+    let (_, kdf, aead, _) = algorithms(ctx.suite);
+    let kdf = TwoStageKdfAlgorithm::try_from(kdf).map_err(|_| err)?;
+    let salt = [ctx.enc.as_slice(), response_nonce].concat();
+    let prk = Zeroizing::new(C::kdf_extract(kdf, &salt, &ctx.secret).map_err(|_| err)?);
+    let expand = |label: &[u8], len| {
+        C::kdf_expand(kdf, &prk, label, len)
+            .map(Zeroizing::new)
+            .map_err(|_| err)
+    };
+    Ok(ResponseKey {
+        aead,
+        key: expand(b"key", C::aead_key_length(aead))?,
+        nonce: expand(b"nonce", C::aead_nonce_length(aead))?,
+    })
+}
+
+/// Seals a response (server, 1.4.2, 1.4.3) with the context of its request and returns the
+/// body `response_nonce || ct`. `status` and `content_type` (the `EnvelopeQ-Content-Type`
+/// value, empty if absent) are bound to it.
+///
+/// Errors: E106 if `content_type` is over 256 bytes, checked before `rng` is used; E204 if
+/// `rng` fails, in which case the server answers as in 2.6.1. `rng` draws `L` bytes, a fresh
+/// `response_nonce` for every call.
+pub fn seal_response<R: TryCryptoRng + ?Sized>(
+    ctx: &RequestContext,
+    status: u16,
+    content_type: &[u8],
+    plaintext: &[u8],
+    rng: &mut R,
+) -> Result<Vec<u8>> {
+    let aad = response_aad(status, content_type)?;
+    let mut response_nonce = vec![0; ctx.suite.l()];
+    rng.try_fill_bytes(&mut response_nonce)
+        .map_err(|_| EnvelopeError::RandomnessFailed)?;
+    seal_response_with_nonce(ctx, &aad, response_nonce, plaintext)
+}
+
+/// `seal_response` after the random draw, so the vectors can pass `response_nonce` in.
+fn seal_response_with_nonce(
+    ctx: &RequestContext,
+    aad: &[u8],
+    response_nonce: Vec<u8>,
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
+    // Cannot fail for a suite of 1.2; if it did, the server has no envelope, like 2.6.1's E204.
+    let failed = EnvelopeError::RandomnessFailed;
+    let k = derive(ctx, &response_nonce, failed)?;
+    let ct = HpkeLibcrux::<NoRng>::aead_seal(k.aead, &k.key, &k.nonce, aad, plaintext)
+        .map_err(|_| failed)?;
+    Ok([response_nonce, ct].concat())
+}
+
+/// A received response, as the client's HTTP layer hands it to [`open_response`]. A header
+/// that is absent is `None`. `Debug` prints only the status and the body length (1.7).
+#[derive(Clone, Copy)]
+pub struct Response<'a> {
+    /// The HTTP status code.
+    pub status: u16,
+    /// The `Content-Type` header value.
+    pub content_type: Option<&'a [u8]>,
+    /// The `Content-Encoding` header value.
+    pub content_encoding: Option<&'a [u8]>,
+    /// The `EnvelopeQ-Content-Type` header value, bound to the response (1.4.3).
+    pub envelopeq_content_type: Option<&'a [u8]>,
+    /// The body after transfer decoding.
+    pub body: &'a [u8],
+}
+
+impl fmt::Debug for Response<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Response")
+            .field("status", &self.status)
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Opens a response (client, 1.4.4 steps 1 to 5) with the context of its request and returns
+/// the plaintext. The checks run in the spec's order and stop at the first failure:
+/// E313 for `application/problem+json` and E108 for any other type than exactly
+/// `application/envelopeq-response`; E110 for a `Content-Encoding` other than `identity`;
+/// E109 if the body is over `max_response_size`; E107 if it is shorter than `L + Nt`; E106 if
+/// the `EnvelopeQ-Content-Type` is over 256 bytes; E202 if it does not open (2.5).
+///
+/// Step 3 against `Content-Length` and a streamed body is the integration's, before the body
+/// is in memory. What a problem plaintext means (3.8) is not checked here.
+pub fn open_response(
+    ctx: &RequestContext,
+    response: &Response<'_>,
+    max_response_size: usize,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let content_type = response.content_type.unwrap_or_default();
+    if content_type != b"application/envelopeq-response" {
+        return Err(if is_problem_json(content_type) {
+            EnvelopeError::UnencryptedErrorResponse
+        } else {
+            EnvelopeError::WrongResponseContentType
+        });
+    }
+    // Content codings are case-insensitive (RFC 9110 8.4.1); a list is not `identity`.
+    if response
+        .content_encoding
+        .is_some_and(|e| !e.trim_ascii().eq_ignore_ascii_case(b"identity"))
+    {
+        return Err(EnvelopeError::ResponseContentEncoding);
+    }
+    if response.body.len() > max_response_size {
+        return Err(EnvelopeError::ResponseTooLarge);
+    }
+    let (response_nonce, ct) = parse_response(ctx.suite, response.body)?;
+    let aad = response_aad(
+        response.status,
+        response.envelopeq_content_type.unwrap_or_default(),
+    )?;
+    let failed = EnvelopeError::ResponseOpenFailed;
+    let k = derive(ctx, response_nonce, failed)?;
+    HpkeLibcrux::<NoRng>::aead_open(k.aead, &k.key, &k.nonce, &aad, ct)
+        .map(Zeroizing::new)
+        .map_err(|_| failed)
+}
+
+/// 2.6.2 step 1: the media type, without parameters, is `application/problem+json`, ASCII
+/// case-insensitive.
+fn is_problem_json(content_type: &[u8]) -> bool {
+    let media_type = content_type
+        .split(|&b| b == b';')
+        .next()
+        .unwrap_or_default();
+    media_type
+        .trim_ascii()
+        .eq_ignore_ascii_case(b"application/problem+json")
 }
 
 /// The receiver draws no randomness. If hpke-rs ever asks, it fails (E204).
@@ -478,6 +623,14 @@ mod tests {
         );
     }
 
+    fn hex(v: &serde_json::Value) -> Vec<u8> {
+        let s = v.as_str().unwrap();
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
     /// `response.json` `request`: sealing `request-ok` gives its `enc` and `secret`, the
     /// input of the response vectors (T2.3).
     #[test]
@@ -486,13 +639,6 @@ mod tests {
             serde_json::from_str(include_str!("../../test-vectors/v1/request.json")).unwrap();
         let resp: serde_json::Value =
             serde_json::from_str(include_str!("../../test-vectors/v1/response.json")).unwrap();
-        let hex = |v: &serde_json::Value| -> Vec<u8> {
-            let s = v.as_str().unwrap();
-            (0..s.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-                .collect()
-        };
         let key = &req["server"]["keys"][0];
         let v = req["vectors"]
             .as_array()
@@ -521,5 +667,311 @@ mod tests {
         assert_eq!(resp["request"]["id"], "request-ok");
         assert_eq!(c.enc, hex(&resp["request"]["enc"]));
         assert!(*c.secret == hex(&resp["request"]["secret"]));
+    }
+
+    const RESPONSE_TYPE: &[u8] = b"application/envelopeq-response";
+    const MAX_RESPONSE: usize = 1 << 24;
+
+    fn response(body: &[u8]) -> Response<'_> {
+        Response {
+            status: 200,
+            content_type: Some(RESPONSE_TYPE),
+            content_encoding: None,
+            envelopeq_content_type: Some(b"application/json"),
+            body,
+        }
+    }
+
+    fn sealed_response(c: &RequestContext, pt: &[u8]) -> Vec<u8> {
+        let mut rng = Fixed(vec![7; 32]);
+        seal_response(c, 200, b"application/json", pt, &mut rng).unwrap()
+    }
+
+    fn opened(c: &RequestContext, r: &Response<'_>, max: usize) -> Result<Vec<u8>> {
+        open_response(c, r, max).map(|p| p.to_vec())
+    }
+
+    #[test]
+    fn response_round_trip() {
+        let (_, c) = sealed(b"hello");
+        for pt in [&b""[..], b"x"] {
+            let body = sealed_response(&c, pt);
+            assert_eq!(body.len(), 32 + pt.len() + 16);
+            assert_eq!(opened(&c, &response(&body), MAX_RESPONSE), Ok(pt.to_vec()));
+        }
+    }
+
+    #[test]
+    fn seal_response_draws_l_fresh_bytes_per_call() {
+        let (_, c) = sealed(b"hello");
+        assert_eq!(sealed_response(&c, b"x"), sealed_response(&c, b"x"));
+        let mut rng = Fixed((0..64).collect());
+        let a = seal_response(&c, 200, b"", b"x", &mut rng).unwrap();
+        let b = seal_response(&c, 200, b"", b"x", &mut rng).unwrap();
+        assert!(rng.0.is_empty());
+        assert_eq!(a[..32], (0..32).collect::<Vec<u8>>());
+        assert_eq!(b[..32], (32..64).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn every_response_change_or_other_context_is_e202() {
+        let (_, c) = sealed(b"hello");
+        let body = sealed_response(&c, b"hello");
+        let n = body.len();
+        // response_nonce, ct, tag
+        for b in [flip(&body, 0), flip(&body, 32), flip(&body, n - 1)] {
+            assert_eq!(
+                opened(&c, &response(&b), MAX_RESPONSE),
+                Err(E::ResponseOpenFailed)
+            );
+        }
+        let base = response(&body);
+        let changed = [
+            Response {
+                status: 201,
+                ..base
+            },
+            Response {
+                envelopeq_content_type: Some(b"application/jsoN"),
+                ..base
+            },
+            Response {
+                envelopeq_content_type: None,
+                ..base
+            },
+        ];
+        for r in &changed {
+            assert_eq!(opened(&c, r, MAX_RESPONSE), Err(E::ResponseOpenFailed));
+        }
+        let others = [
+            RequestContext {
+                suite: SUITE,
+                enc: c.enc.clone(),
+                secret: Zeroizing::new(flip(&c.secret, 0)),
+            },
+            RequestContext {
+                suite: SUITE,
+                enc: flip(&c.enc, 0),
+                secret: c.secret.clone(),
+            },
+        ];
+        for o in &others {
+            assert_eq!(opened(o, &base, MAX_RESPONSE), Err(E::ResponseOpenFailed));
+        }
+    }
+
+    #[test]
+    fn open_response_checks_run_in_spec_order() {
+        let (_, c) = sealed(b"hello");
+        let short = [0u8; 47];
+        let gzip = Some(&b"gzip"[..]);
+        let long_type = [b'a'; 257];
+        let cases = [
+            (
+                Response {
+                    content_type: Some(b"text/html"),
+                    content_encoding: gzip,
+                    ..response(&short)
+                },
+                E::WrongResponseContentType,
+            ),
+            (
+                Response {
+                    content_encoding: gzip,
+                    ..response(&short)
+                },
+                E::ResponseContentEncoding,
+            ),
+            (response(&short), E::ResponseTooLarge),
+        ];
+        for (r, e) in &cases {
+            assert_eq!(opened(&c, r, 1), Err(*e));
+        }
+        let r = Response {
+            envelopeq_content_type: Some(&long_type),
+            ..response(&short)
+        };
+        assert_eq!(opened(&c, &r, MAX_RESPONSE), Err(E::ResponseTooShort));
+    }
+
+    #[test]
+    fn problem_json_is_e313_and_any_other_type_e108() {
+        let (_, c) = sealed(b"hello");
+        let body = sealed_response(&c, b"x");
+        let types: [(Option<&[u8]>, E); 7] = [
+            (
+                Some(b"application/problem+json"),
+                E::UnencryptedErrorResponse,
+            ),
+            (
+                Some(b"Application/Problem+JSON; charset=utf-8"),
+                E::UnencryptedErrorResponse,
+            ),
+            (
+                Some(b"application/problem+json ;x=y"),
+                E::UnencryptedErrorResponse,
+            ),
+            (
+                Some(b"application/envelopeq-response; charset=utf-8"),
+                E::WrongResponseContentType,
+            ),
+            (Some(b"text/html"), E::WrongResponseContentType),
+            (Some(b""), E::WrongResponseContentType),
+            (None, E::WrongResponseContentType),
+        ];
+        for (content_type, e) in types {
+            let r = Response {
+                content_type,
+                ..response(&body)
+            };
+            assert_eq!(opened(&c, &r, MAX_RESPONSE), Err(e));
+        }
+    }
+
+    #[test]
+    fn only_identity_content_encoding_opens() {
+        let (_, c) = sealed(b"hello");
+        let body = sealed_response(&c, b"x");
+        let ok: [Option<&[u8]>; 4] = [
+            None,
+            Some(b"identity"),
+            Some(b"Identity"),
+            Some(b" identity "),
+        ];
+        for content_encoding in ok {
+            let r = Response {
+                content_encoding,
+                ..response(&body)
+            };
+            assert_eq!(opened(&c, &r, MAX_RESPONSE), Ok(b"x".to_vec()));
+        }
+        for bad in [&b"gzip"[..], b"identity, identity", b""] {
+            let r = Response {
+                content_encoding: Some(bad),
+                ..response(&body)
+            };
+            assert_eq!(
+                opened(&c, &r, MAX_RESPONSE),
+                Err(E::ResponseContentEncoding)
+            );
+        }
+    }
+
+    #[test]
+    fn response_size_and_content_type_bounds() {
+        let (_, c) = sealed(b"hello");
+        assert_eq!(
+            opened(&c, &response(&[0; 47]), MAX_RESPONSE),
+            Err(E::ResponseTooShort)
+        );
+        let body = sealed_response(&c, b"");
+        assert_eq!(body.len(), 48);
+        assert_eq!(opened(&c, &response(&body), 48), Ok(vec![]));
+        assert_eq!(opened(&c, &response(&body), 47), Err(E::ResponseTooLarge));
+
+        let long = [b'a'; 257];
+        assert_eq!(
+            seal_response(&c, 200, &long, b"x", &mut Untouched),
+            Err(E::BoundValue)
+        );
+        let r = Response {
+            envelopeq_content_type: Some(&long),
+            ..response(&body)
+        };
+        assert_eq!(opened(&c, &r, MAX_RESPONSE), Err(E::BoundValue));
+
+        let max = [b'a'; 256];
+        let b = seal_response(&c, 200, &max, b"x", &mut Fixed(vec![0; 32])).unwrap();
+        let r = Response {
+            envelopeq_content_type: Some(&max),
+            ..response(&b)
+        };
+        assert_eq!(opened(&c, &r, MAX_RESPONSE), Ok(b"x".to_vec()));
+    }
+
+    #[test]
+    fn response_rng_failures_are_e204() {
+        let (_, c) = sealed(b"hello");
+        for mut rng in [Fixed(vec![]), Fixed(vec![0; 10])] {
+            let r = seal_response(&c, 200, b"", b"x", &mut rng);
+            assert_eq!(r, Err(E::RandomnessFailed));
+        }
+    }
+
+    #[test]
+    fn response_debug_and_errors_carry_no_body() {
+        let body = [0xa5u8; 64];
+        assert_eq!(
+            format!("{:?}", response(&body)),
+            "Response { status: 200, body_len: 64, .. }"
+        );
+        assert_eq!(E::ResponseOpenFailed.to_string(), "response open failed");
+        assert_eq!(
+            E::UnencryptedErrorResponse.to_string(),
+            "server sent an unencrypted error response"
+        );
+    }
+
+    /// `response.json`: every vector selected by its expected result, with the counts of
+    /// the T2.3 plan, so a new vector fails the count instead of being skipped. 2.6.2 and 3.8
+    /// (the E313 server code, E409, E402) are checked by a later task in this runner.
+    #[test]
+    fn response_vectors() {
+        let d: serde_json::Value =
+            serde_json::from_str(include_str!("../../test-vectors/v1/response.json")).unwrap();
+        let c = RequestContext {
+            suite: SUITE,
+            enc: hex(&d["request"]["enc"]),
+            secret: Zeroizing::new(hex(&d["request"]["secret"])),
+        };
+        let mut counts = [0; 5]; // seal, plaintext, 1.4.4 error, E313, encrypted problem
+        for v in d["vectors"].as_array().unwrap() {
+            let id = v["id"].as_str().unwrap();
+            let header = |k: &str| v[k].as_str().map(str::as_bytes);
+            let status = u16::try_from(v["status"].as_u64().unwrap()).unwrap();
+            let inner_type = header("envelopeq_content_type").unwrap_or_default();
+            let body = hex(&v["body"]);
+            let seal = &v["seal"];
+            if !seal.is_null() {
+                let aad = response_aad(status, inner_type).unwrap();
+                let nonce = hex(&seal["response_nonce"]);
+                let k = derive(&c, &nonce, E::ResponseOpenFailed).unwrap();
+                assert_eq!(aad, hex(&seal["aad"]), "{id}");
+                assert!(*k.key == hex(&seal["aead_key"]), "{id}");
+                assert!(*k.nonce == hex(&seal["aead_nonce"]), "{id}");
+                let pt = hex(&seal["plaintext"]);
+                assert_eq!(
+                    seal_response_with_nonce(&c, &aad, nonce, &pt),
+                    Ok(body.clone()),
+                    "{id}"
+                );
+                counts[0] += 1;
+            }
+            let r = Response {
+                status,
+                content_type: header("content_type"),
+                content_encoding: header("content_encoding"),
+                envelopeq_content_type: header("envelopeq_content_type"),
+                body: &body,
+            };
+            let max = usize::try_from(v["client"]["max_response_size"].as_u64().unwrap()).unwrap();
+            let got = opened(&c, &r, max);
+            let exp = &v["expected"];
+            let code = exp["error"].as_str();
+            let (want, i) = if !exp["plaintext"].is_null() {
+                (Ok(hex(&exp["plaintext"])), 1)
+            } else if code == Some("E313") {
+                (Err("E313"), 3)
+            } else if inner_type == b"application/envelopeq-problem+json" {
+                (Ok(hex(&seal["plaintext"])), 4)
+            } else if let Some(e @ ("E106" | "E107" | "E108" | "E109" | "E110" | "E202")) = code {
+                (Err(e), 2)
+            } else {
+                panic!("{id}: no rule selects this vector");
+            };
+            assert_eq!(got.map_err(E::code), want, "{id}");
+            counts[i] += 1;
+        }
+        assert_eq!(counts, [23, 4, 10, 6, 19]);
     }
 }
