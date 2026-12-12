@@ -60,7 +60,9 @@ impl fmt::Debug for RequestContext {
 ///
 /// Errors: E102 if the envelope would be larger than `max_envelope_size` (capped at
 /// [`MAX_ENVELOPE_SIZE`]), checked before any cryptography; E203 if `pk_r` is not a valid key
-/// of the suite's KEM; E204 if `rng` fails. `rng` supplies the encapsulation randomness.
+/// of the suite's KEM; E204 if `rng` fails. `rng` supplies the encapsulation randomness; it is
+/// taken by value and must be `'static` because hpke-rs-libcrux implements its crypto
+/// provider only for `R: TryCryptoRng + 'static`.
 pub fn seal<R: TryCryptoRng + 'static>(
     pk_r: &[u8],
     key_id: &[u8; KEY_ID_LEN],
