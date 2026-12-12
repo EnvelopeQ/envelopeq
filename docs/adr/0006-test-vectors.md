@@ -1,6 +1,7 @@
 # 0006 - Test vectors and the reference generator
 
-Status: proposed (accepted when both maintainers approve the PR that adds it)
+Status: accepted (written by one maintainer, approved by the other in #76, merged
+2026-12-12 UTC); partly superseded by ADR 0007 (D4: `hpke-rs` is a core dependency too)
 Issue: #11 (T1.5). Spec: `spec/05-test-vectors.md`, `spec/04-threat-model.md` (4.4).
 Builds on ADR 0001, 0002, 0003 and 0005. Changes no wire format and adds no error code.
 
