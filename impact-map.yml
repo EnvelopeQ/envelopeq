@@ -53,6 +53,8 @@ jobs:
       cargo fmt --all --check &&
       cargo clippy --locked --workspace --all-targets -- -D warnings &&
       cargo test --locked --workspace &&
+      cargo tree --locked -e features -p envelopeq-core > target/core-features.txt &&
+      ! grep -E 'feature "sys[-_]rng"|hpke-rs-rust-crypto|p521' target/core-features.txt &&
       cargo run --locked -p envelopeq-vectorgen -- --check &&
       cargo check --locked --manifest-path core/fuzz/Cargo.toml
   repo:
@@ -121,7 +123,7 @@ features:
       - "npm ci --prefix scripts && npm test --prefix scripts"
 
   - id: F12-core
-    description: Rust core (envelope codec and format errors; M2 in progress) and the Rust workspace settings
+    description: Rust core (envelope codec, HPKE seal/open, format and crypto errors; M2 in progress) and the Rust workspace settings
     depends_on: [F10-spec, F11-vectors]
     paths:
       - "core/**"

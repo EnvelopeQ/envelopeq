@@ -13,6 +13,9 @@ policy, device signatures.
 - `codec`: the byte layouts of `spec/01-envelope.md` and the request header of
   `spec/03-device-replay-clock.md` 3.2. Parsers borrow from their input, never panic and
   return the format codes (E102 to E107, E401).
+- `crypto`: HPKE seal and open of a request (`spec/01-envelope.md` 1.3.4, 1.3.5 step 7) with
+  `hpke-rs` over libcrux (ADR 0007), and the secret exported for the response (1.4.2).
+  Every open failure is E201 and takes the same steps (2.5).
 - `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
   short fixed text that never contains input bytes.
 
