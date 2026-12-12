@@ -47,12 +47,15 @@ jobs:
       - .cargo/**
       - core/**
       - ffi/**
+      - tools/**
+      - test-vectors/**
     run: >-
       cargo fmt --all --check &&
       cargo clippy --locked --workspace --all-targets -- -D warnings &&
-      cargo test --locked --workspace
+      cargo test --locked --workspace &&
+      cargo run --locked -p envelopeq-vectorgen -- --check
   repo:
-    paths: [scripts/**, impact-map.yml]
+    paths: [scripts/**, impact-map.yml, test-vectors/**]
     run: >-
       git ls-files -z scripts | xargs -0 awk 'FNR == 1 && /^#!.*bash/ { print FILENAME }' |
       xargs shellcheck &&
@@ -104,9 +107,20 @@ features:
     paths:
       - "spec/**"
 
+  - id: F11-vectors
+    description: Test vectors, their schema and the generator that writes them
+    depends_on: [F10-spec]
+    paths:
+      - "test-vectors/**"
+      - "tools/vectorgen/**"
+      - "scripts/test/vectors.test.mjs"
+    tests:
+      - "cargo run --locked -p envelopeq-vectorgen -- --check"
+      - "npm ci --prefix scripts && npm test --prefix scripts"
+
   - id: F12-core
     description: Rust core (placeholder until M2) and the Rust workspace settings
-    depends_on: [F10-spec]
+    depends_on: [F10-spec, F11-vectors]
     paths:
       - "core/**"
       - "Cargo.toml"
