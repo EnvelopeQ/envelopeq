@@ -14,11 +14,14 @@ ignore = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# hpke-rs is for the test-vector generator only (ADR 0006 D4): no other crate may use it.
+# hpke-rs is for the core and the test-vector generator only (ADR 0006 D4, ADR 0007): no other
+# crate may use it. Its RustCrypto backend and p521 are banned everywhere (ADR 0007).
 deny = [
-  { crate = "hpke-rs", wrappers = ["envelopeq-vectorgen"] },
-  { crate = "hpke-rs-libcrux", wrappers = ["envelopeq-vectorgen"] },
-  { crate = "hpke-rs-crypto", wrappers = ["envelopeq-vectorgen", "hpke-rs", "hpke-rs-libcrux"] },
+  { crate = "hpke-rs", wrappers = ["envelopeq-core", "envelopeq-vectorgen"] },
+  { crate = "hpke-rs-libcrux", wrappers = ["envelopeq-core", "envelopeq-vectorgen", "hpke-rs"] },
+  { crate = "hpke-rs-crypto", wrappers = ["envelopeq-core", "envelopeq-vectorgen", "hpke-rs", "hpke-rs-libcrux"] },
+  { crate = "hpke-rs-rust-crypto" },
+  { crate = "p521" },
 ]
 
 [sources]
@@ -28,7 +31,7 @@ unknown-git = "deny"
 [licenses]
 confidence-threshold = 0.93
 allow = ["Apache-2.0", "MIT", "BSD-3-Clause", "ISC", "Unicode-3.0"]
-# HPKE from the libcrux project, test-vector generator only (ADR 0006). MPL-2.0 is file-level copyleft: used unmodified.
+# HPKE from the libcrux project, core and test-vector generator only (ADR 0006, ADR 0007). MPL-2.0 is file-level copyleft: used unmodified.
 exceptions = [
   { allow = ["MPL-2.0"], crate = "hpke-rs" },
   { allow = ["MPL-2.0"], crate = "hpke-rs-crypto" },

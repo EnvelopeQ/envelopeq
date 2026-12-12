@@ -43,6 +43,15 @@ pub enum EnvelopeError {
     /// E110: the response has a `Content-Encoding` other than `identity`.
     #[error("response envelope has a content encoding")]
     ResponseContentEncoding,
+    /// E201: the request did not open, in the KEM or in the AEAD (one code for both, 2.5).
+    #[error("request open failed")]
+    OpenFailed,
+    /// E203: the server public key is not valid for its KEM.
+    #[error("server public key is not valid for its KEM")]
+    InvalidPublicKey,
+    /// E204: the secure random source failed.
+    #[error("secure random source failed")]
+    RandomnessFailed,
     /// E401: the request header (`meta`) is malformed.
     #[error("request header is malformed")]
     MalformedMeta,
@@ -50,7 +59,7 @@ pub enum EnvelopeError {
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -61,6 +70,9 @@ impl EnvelopeError {
         Self::WrongResponseContentType,
         Self::ResponseTooLarge,
         Self::ResponseContentEncoding,
+        Self::OpenFailed,
+        Self::InvalidPublicKey,
+        Self::RandomnessFailed,
         Self::MalformedMeta,
     ];
 
@@ -77,6 +89,9 @@ impl EnvelopeError {
             Self::WrongResponseContentType => "E108",
             Self::ResponseTooLarge => "E109",
             Self::ResponseContentEncoding => "E110",
+            Self::OpenFailed => "E201",
+            Self::InvalidPublicKey => "E203",
+            Self::RandomnessFailed => "E204",
             Self::MalformedMeta => "E401",
         }
     }

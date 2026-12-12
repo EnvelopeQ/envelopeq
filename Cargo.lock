@@ -131,7 +131,13 @@ dependencies = [
 name = "envelopeq-core"
 version = "0.0.0"
 dependencies = [
+ "hpke-rs",
+ "hpke-rs-crypto",
+ "hpke-rs-libcrux",
+ "rand",
+ "serde_json",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -276,6 +282,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb3d62c3ce304a6ac89d584cdc8c619416bced26230a294df2ae7de1dc163a48"
 dependencies = [
  "hpke-rs-crypto",
+ "hpke-rs-libcrux",
  "libcrux-sha3",
  "log",
  "subtle",

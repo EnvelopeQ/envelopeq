@@ -571,6 +571,9 @@ mod tests {
             (E::WrongResponseContentType, "E108"),
             (E::ResponseTooLarge, "E109"),
             (E::ResponseContentEncoding, "E110"),
+            (E::OpenFailed, "E201"),
+            (E::InvalidPublicKey, "E203"),
+            (E::RandomnessFailed, "E204"),
             (E::MalformedMeta, "E401"),
         ];
         assert_eq!(want.len(), E::ALL.len());
