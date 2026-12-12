@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Testbed smoke test: a plaintext request through the gateway must be caught by the canary
-# check. Also checks the control case (a canary never sent is not found) and that bodies
-# stay off the gateway's stdout. Never prints the body log or container logs.
+# Testbed smoke test. Through `gateway` (in front of the demo API server): GET /accounts must
+# answer 200, and a plaintext payment with a canary in `reference` must be caught in the body
+# log, while the demo server's own logs (stdout and stderr) must not carry it, also after a
+# malformed request with a canary. Through `gateway-echo` (in front of the echo stub): the
+# response direction and a gzip request must be caught. Also checks the control case (a canary
+# never sent is not found) and that bodies stay off both gateways' stdout. Never prints the
+# body log or container logs.
 # Needs Docker with a compose v2 that has `up --wait-timeout`, node, curl and gzip.
 set -euo pipefail
 
@@ -10,20 +14,41 @@ export MSYS_NO_PATHCONV=1 # Git Bash on Windows: keep container paths as written
 compose() { docker compose -f compose.yaml "$@"; }
 trap 'compose down --timeout 5 >/dev/null 2>&1 || true' EXIT
 
-compose up --wait --wait-timeout 60 --quiet-pull
+compose up --build --wait --wait-timeout 90 --quiet-pull
 canary="$(node canary/new-canary.mjs)"
+broken="$(node canary/new-canary.mjs)"
+echoed="$(node canary/new-canary.mjs)"
 zipped="$(node canary/new-canary.mjs)"
 unsent="$(node canary/new-canary.mjs)"
-curl -fsS --max-time 10 -H 'content-type: text/plain' --data "plaintext $canary" \
-  http://127.0.0.1:8080/echo >/dev/null
+api=http://127.0.0.1:8080 echo=http://127.0.0.1:8090
+
+# status <curl args...>: prints only the HTTP status; the body is discarded.
+status() { curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$@"; }
+# want <status> <label> <curl args...>
+want() {
+  local got
+  got="$(status "${@:3}")"
+  if [[ $got != "$1" ]]; then echo "smoke: FAIL $2 (status $got, want $1)" >&2; exit 1; fi
+  echo "smoke: ok   $2"
+}
+payment="{\"fromAccountId\":\"acc-1\",\"toIban\":\"DE89370400440532013000\",\"amountMinor\":100,\"currency\":\"EUR\",\"reference\":\"$canary\"}"
+want 200 "GET /accounts through the gateway" "$api/accounts"
+want 201 "plaintext payment accepted" -H 'content-type: application/json' --data "$payment" "$api/payments"
+want 400 "malformed payment rejected" -H 'content-type: application/json' \
+  --data "{\"reference\":\"$broken\", broken" "$api/payments"
+curl -fsS --max-time 10 -H 'content-type: text/plain' --data "plaintext $echoed" "$echo/echo" >/dev/null
 printf 'plaintext %s' "$zipped" | gzip |
   curl -fsS --max-time 10 -o - -H 'content-type: text/plain' -H 'content-encoding: gzip' --data-binary @- \
-    http://127.0.0.1:8080/echo >/dev/null
+    "$echo/echo" >/dev/null
+
 bodies="$(compose exec -T gateway cat /var/log/gateway/bodies.jsonl)"
+echo_bodies="$(compose exec -T gateway-echo cat /var/log/gateway/bodies.jsonl)"
 # Per direction: the stub echoes, so a hit in one direction must not hide a miss in the other.
 requests="$(grep -F '"dir":"request"' <<<"$bodies" || true)"
-responses="$(grep -F '"dir":"response"' <<<"$bodies" || true)"
-stdout="$(compose logs --no-log-prefix gateway)"
+echo_requests="$(grep -F '"dir":"request"' <<<"$echo_bodies" || true)"
+echo_responses="$(grep -F '"dir":"response"' <<<"$echo_bodies" || true)"
+stdout="$(compose logs --no-log-prefix gateway gateway-echo)"
+server="$(compose logs --no-log-prefix demo-server 2>&1)" # stdout and stderr
 
 # expect <exit code> <label> <canary> <text>: run canary-check on the text. A hit must also
 # print its `-:line form`, so a crash that happens to exit 1 is not read as "found".
@@ -38,7 +63,12 @@ expect() {
   echo "smoke: ok   $2"
 }
 expect 1 "plaintext request caught in the body log" "$canary" "$requests"
-expect 1 "plaintext response caught in the body log" "$canary" "$responses"
-expect 1 "gzip request decoded and caught" "$zipped" "$requests"
-expect 0 "canary never sent is not found" "$unsent" "$bodies"
-expect 0 "gateway stdout carries no body" "$canary" "$stdout"
+expect 1 "plaintext request caught in the echo body log" "$echoed" "$echo_requests"
+expect 1 "plaintext response caught in the echo body log" "$echoed" "$echo_responses"
+expect 1 "gzip request decoded and caught" "$zipped" "$echo_requests"
+expect 0 "canary never sent is not found" "$unsent" "$bodies$echo_bodies"
+for c in "$canary" "$echoed" "$zipped"; do
+  expect 0 "gateway stdout carries no body" "$c" "$stdout"
+done
+expect 0 "demo-server logs carry no payment reference" "$canary" "$server"
+expect 0 "demo-server logs carry no malformed body" "$broken" "$server"

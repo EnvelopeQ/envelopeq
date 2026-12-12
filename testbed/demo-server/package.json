@@ -1,0 +1,18 @@
+{
+  "name": "envelopeq-testbed-demo-server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Demo bank API for the EnvelopeQ testbed, without the SDK",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "app.mjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "express": "5.3.0"
+  }
+}
