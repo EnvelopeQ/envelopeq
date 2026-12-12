@@ -13,4 +13,7 @@ const server = createApp({ pin, log: (line) => console.log(line) }).listen(port,
   console.log(`demo-server: listening on ${server.address().port}`);
 });
 
-process.on("SIGTERM", () => server.close(() => process.exit(0)));
+process.on("SIGTERM", () => {
+  server.close(() => process.exit(0));
+  server.closeAllConnections(); // keep-alive sockets would hold close() open
+});

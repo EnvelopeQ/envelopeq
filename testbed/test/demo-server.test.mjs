@@ -1,4 +1,4 @@
-// Unit tests for testbed/demo-server: the demo API contract (testbed/demo-api.md) and the
+// Unit tests for testbed/demo-server: the demo API contract (T2.11, #22) and the
 // rule that the request log never carries a body, a query, the PIN or a payment reference.
 // Needs `npm ci --prefix testbed/demo-server` first (Express).
 import assert from "node:assert/strict";

@@ -1,12 +1,12 @@
-// Demo bank API for the testbed, without the SDK. The contract is testbed/demo-api.md, shared
-// with the Android demo-bank app. createApp has no `listen`, so tests and the T3.5 middleware
+// Demo bank API for the testbed, without the SDK. It follows the demo API contract of T2.11
+// (#22), shared with the Android demo-bank app. createApp has no `listen`, so tests and the T3.5 middleware
 // can wrap it. Logs one line per request (method, path, status, duration) and never a body, a
 // query, a header, the PIN or a payment reference. Errors are {code, message} with a fixed
 // message per code; nothing in a response or a log echoes input.
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import express from "express";
 
-/** Fixed message per error code (testbed/demo-api.md). */
+/** Fixed message per error code (demo API contract). */
 const ERRORS = {
   invalid_request: [400, "The request is not valid."],
   unknown_account: [404, "The account does not exist."],

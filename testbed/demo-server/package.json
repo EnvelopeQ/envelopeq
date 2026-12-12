@@ -2,7 +2,7 @@
   "name": "envelopeq-testbed-demo-server",
   "version": "0.0.0",
   "private": true,
-  "description": "Demo bank API for the EnvelopeQ testbed, without the SDK (testbed/demo-api.md)",
+  "description": "Demo bank API for the EnvelopeQ testbed, without the SDK",
   "license": "Apache-2.0",
   "type": "module",
   "main": "app.mjs",
