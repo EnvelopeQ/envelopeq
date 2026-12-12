@@ -1,7 +1,7 @@
 # 0001 - Envelope wire format, request binding and response format
 
 Status: accepted (written by one maintainer, approved by the other in #63, merged
-2026-12-07 UTC)
+2026-12-07 UTC); partly superseded by ADR 0007 (the HPKE library)
 Issue: #7 (T1.1). Spec: `spec/01-envelope.md`.
 
 ## Context
