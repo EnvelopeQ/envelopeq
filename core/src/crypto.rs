@@ -250,7 +250,9 @@ impl fmt::Debug for Response<'_> {
 /// the `EnvelopeQ-Content-Type` is over 256 bytes; E202 if it does not open (2.5).
 ///
 /// Step 3 against `Content-Length` and a streamed body is the integration's, before the body
-/// is in memory. What a problem plaintext means (3.8) is not checked here.
+/// is in memory. `max_response_size` is the client setting of step 3: the caller makes sure it
+/// is finite and positive and cannot be turned off. What a problem plaintext means (3.8) is
+/// not checked here.
 pub fn open_response(
     ctx: &RequestContext,
     response: &Response<'_>,
