@@ -1,0 +1,26 @@
+# cargo-fuzz crate. Its own workspace: it needs nightly and `#[no_mangle]`, which the main
+# workspace (stable, `unsafe_code = "forbid"`) does not allow. Run from `core/`:
+#   cargo +nightly fuzz run envelope_parse
+[package]
+name = "envelopeq-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+envelopeq-core = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "envelope_parse"
+path = "fuzz_targets/envelope_parse.rs"
+test = false
+doc = false
+bench = false
