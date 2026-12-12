@@ -7,3 +7,20 @@ policy, device signatures.
   through the `Clock`, `Rng`, `KeyProvider` and `ReplayGuard` traits.
 - No network, file system, clock or RNG access directly. No `unsafe`. Never logs secrets.
 - Cryptographic primitives come only from libcrux; the core only wires them per the spec.
+
+## Modules
+
+- `codec`: the byte layouts of `spec/01-envelope.md` and the request header of
+  `spec/03-device-replay-clock.md` 3.2. Parsers borrow from their input, never panic and
+  return the format codes (E102 to E107, E401).
+- `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
+  short fixed text that never contains input bytes.
+
+## Fuzzing
+
+`core/fuzz/` is a cargo-fuzz crate outside the Rust workspace (it needs nightly). One target,
+`envelope_parse`, feeds arbitrary bytes to every parser and checks that what parses
+re-encodes to the input. Run it from `core/` on Linux or macOS:
+
+    cargo install cargo-fuzz
+    cargo +nightly fuzz run envelope_parse -- -max_total_time=3600

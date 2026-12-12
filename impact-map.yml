@@ -53,7 +53,8 @@ jobs:
       cargo fmt --all --check &&
       cargo clippy --locked --workspace --all-targets -- -D warnings &&
       cargo test --locked --workspace &&
-      cargo run --locked -p envelopeq-vectorgen -- --check
+      cargo run --locked -p envelopeq-vectorgen -- --check &&
+      cargo check --manifest-path core/fuzz/Cargo.toml
   repo:
     paths: [scripts/**, impact-map.yml, test-vectors/**]
     run: >-
@@ -119,7 +120,7 @@ features:
       - "npm ci --prefix scripts && npm test --prefix scripts"
 
   - id: F12-core
-    description: Rust core (placeholder until M2) and the Rust workspace settings
+    description: Rust core (envelope codec and format errors; M2 in progress) and the Rust workspace settings
     depends_on: [F10-spec, F11-vectors]
     paths:
       - "core/**"
