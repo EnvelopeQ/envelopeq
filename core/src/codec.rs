@@ -40,32 +40,44 @@ impl Suite {
 
     /// KEM ID.
     pub const fn kem_id(self) -> u16 {
-        0x647a
+        match self {
+            Self::XWingSha256Aes256Gcm => 0x647a,
+        }
     }
 
     /// KDF ID.
     pub const fn kdf_id(self) -> u16 {
-        0x0001
+        match self {
+            Self::XWingSha256Aes256Gcm => 0x0001,
+        }
     }
 
     /// AEAD ID.
     pub const fn aead_id(self) -> u16 {
-        0x0002
+        match self {
+            Self::XWingSha256Aes256Gcm => 0x0002,
+        }
     }
 
     /// `Nenc`: length of the encapsulated key.
     pub const fn nenc(self) -> usize {
-        1120
+        match self {
+            Self::XWingSha256Aes256Gcm => 1120,
+        }
     }
 
     /// `Nt`: length of the AEAD tag.
     pub const fn nt(self) -> usize {
-        16
+        match self {
+            Self::XWingSha256Aes256Gcm => 16,
+        }
     }
 
     /// `L = max(Nn, Nk)`: length of the response nonce and the exported secret (1.4.2).
     pub const fn l(self) -> usize {
-        32
+        match self {
+            Self::XWingSha256Aes256Gcm => 32,
+        }
     }
 }
 
@@ -81,7 +93,8 @@ pub fn encode_header(key_id: &[u8; KEY_ID_LEN], suite: Suite) -> [u8; HDR_LEN] {
 }
 
 /// A request envelope split into its parts (1.3.1). `Debug` prints only lengths and the suite.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// No `PartialEq`: `==` over these bytes would not be constant time.
+#[derive(Clone, Copy)]
 pub struct RequestParts<'a> {
     /// `hdr`, the first 23 bytes.
     pub hdr: &'a [u8; HDR_LEN],
@@ -220,7 +233,8 @@ pub fn parse_response(suite: Suite, body: &[u8]) -> Result<(&[u8], &[u8])> {
 }
 
 /// The device part of a signed request header (3.2). `Debug` prints nothing of it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// No `PartialEq`: `==` over signatures would not be constant time.
+#[derive(Clone, Copy)]
 pub struct Device<'a> {
     /// `device_id` (3.1).
     pub device_id: &'a [u8; 16],
@@ -231,7 +245,8 @@ pub struct Device<'a> {
 }
 
 /// The request header `meta` of 3.2. `Debug` prints only `kind`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// No `PartialEq`: `==` over `request_id` and signatures would not be constant time.
+#[derive(Clone, Copy)]
 pub struct Meta<'a> {
     /// Client time, Unix seconds, below 2^63.
     pub timestamp: u64,
@@ -309,6 +324,7 @@ pub fn parse_meta(plaintext: &[u8]) -> Result<(Meta<'_>, &[u8])> {
 
 /// Appends `lp(x)`. Callers check the bounds first, so the length fits in two bytes.
 fn put_lp(out: &mut Vec<u8>, x: &[u8]) {
+    debug_assert!(u16::try_from(x.len()).is_ok(), "lp over 65535 bytes");
     out.extend_from_slice(&(x.len() as u16).to_be_bytes());
     out.extend_from_slice(x);
 }
@@ -515,20 +531,26 @@ mod tests {
     }
 
     #[test]
+    fn suite_ids_round_trip() {
+        // Every variant: the methods match on `self`, so a new variant must be listed here.
+        const SUITES: &[Suite] = &[Suite::XWingSha256Aes256Gcm];
+        for &s in SUITES {
+            assert_eq!(Suite::from_ids(s.kem_id(), s.kdf_id(), s.aead_id()), Ok(s));
+        }
+    }
+
+    #[test]
     fn debug_and_errors_print_no_input_bytes() {
         let body = envelope(64);
         let p = parse_request(&body, MAX).unwrap();
-        let dbg = format!("{p:?}");
-        for mark in [ENC_MARK, CT_MARK] {
-            assert!(!dbg.contains(&format!("{mark}")), "{dbg}");
-            assert!(!dbg.to_lowercase().contains(&format!("{mark:x}")), "{dbg}");
-        }
-        assert!(!dbg.contains("17, 17"), "key id bytes: {dbg}");
+        assert_eq!(
+            format!("{p:?}"),
+            "RequestParts { suite: XWingSha256Aes256Gcm, enc_len: 1120, ct_len: 64, .. }"
+        );
 
         let signed = signed_meta();
         let (m, _) = parse_meta(&signed).unwrap();
-        let dbg = format!("{m:?}");
-        assert!(!dbg.contains("9, 9") && !dbg.contains("10, 10"), "{dbg}");
+        assert_eq!(format!("{m:?}"), "Meta { kind: 1, .. }");
 
         for e in E::ALL {
             let shown = format!("{e} {e:?}");
@@ -571,10 +593,9 @@ mod tests {
     #[test]
     fn bound_values_debug_prints_only_lengths() {
         let b = BoundValues::new(b"POST", b"/pay?token=SECRET", b"application/json").unwrap();
-        let dbg = format!("{b:?}");
-        assert!(
-            !dbg.contains("SECRET") && !dbg.contains("json") && !dbg.contains("80, 79"),
-            "{dbg}"
+        assert_eq!(
+            format!("{b:?}"),
+            "BoundValues { method_len: 4, target_len: 17, content_type_len: 16 }"
         );
     }
 
