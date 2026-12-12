@@ -107,7 +107,8 @@ impl fmt::Debug for RequestParts<'_> {
 
 /// Splits a request body into its parts with the checks of 1.3.5 steps 2 to 4, in that
 /// order: size (E102), at least 23 bytes (E103), version (E104), suite (E105), at least
-/// `23 + Nenc + Nt` bytes (E103).
+/// `23 + Nenc + Nt` bytes (E103). A `max_envelope_size` above [`MAX_ENVELOPE_SIZE`] is
+/// capped at it.
 ///
 /// ```
 /// use envelopeq_core::{Suite, encode_header, parse_request};
@@ -118,7 +119,7 @@ impl fmt::Debug for RequestParts<'_> {
 /// assert_eq!(parts.ct.len(), 16);
 /// ```
 pub fn parse_request(body: &[u8], max_envelope_size: usize) -> Result<RequestParts<'_>> {
-    if body.len() > max_envelope_size {
+    if body.len() > max_envelope_size.min(MAX_ENVELOPE_SIZE) {
         return Err(EnvelopeError::TooLarge);
     }
     let (hdr, rest) = body
@@ -151,12 +152,23 @@ pub fn info(hdr: &[u8; HDR_LEN]) -> Vec<u8> {
     [INFO_LABEL, &[0], hdr].concat()
 }
 
-/// Method, target and content type of a request, within the bounds of 1.3.3.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Method, target and content type of a request, within the bounds of 1.3.3. `Debug` prints
+/// only lengths: a target can carry tokens in its query.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BoundValues<'a> {
     method: &'a [u8],
     target: &'a [u8],
     content_type: &'a [u8],
+}
+
+impl fmt::Debug for BoundValues<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BoundValues")
+            .field("method_len", &self.method.len())
+            .field("target_len", &self.target.len())
+            .field("content_type_len", &self.content_type.len())
+            .finish()
+    }
 }
 
 impl<'a> BoundValues<'a> {
@@ -243,8 +255,12 @@ impl Meta<'_> {
         if self.device.is_some() { 0x01 } else { 0x00 }
     }
 
-    /// The encoded `meta`: 25 bytes unsigned, 3 414 bytes signed.
-    pub fn encode(&self) -> Vec<u8> {
+    /// The encoded `meta`: 25 bytes unsigned, 3 414 bytes signed. E401 if `timestamp` is not
+    /// below 2^63 (3.2).
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        if self.timestamp >= 1 << 63 {
+            return Err(EnvelopeError::MalformedMeta);
+        }
         let mut out = Vec::with_capacity(3414);
         out.push(self.kind());
         out.extend_from_slice(&self.timestamp.to_be_bytes());
@@ -254,7 +270,7 @@ impl Meta<'_> {
             out.extend_from_slice(d.sig_ecdsa);
             out.extend_from_slice(d.sig_mldsa);
         }
-        out
+        Ok(out)
     }
 }
 
@@ -447,6 +463,7 @@ mod tests {
             }),
         }
         .encode()
+        .unwrap()
     }
 
     #[test]
@@ -456,7 +473,8 @@ mod tests {
             request_id: &[7; 16],
             device: None,
         }
-        .encode();
+        .encode()
+        .unwrap();
         assert_eq!(unsigned.len(), 25);
         assert_eq!(parse_meta(&unsigned[..24]).unwrap_err(), E::MalformedMeta);
 
@@ -483,13 +501,14 @@ mod tests {
                 request_id: &[3; 16],
                 device: None,
             }
-            .encode(),
+            .encode()
+            .unwrap(),
             signed_meta(),
         ] {
             let mut pt = meta.clone();
             pt.extend_from_slice(b"{\"a\":1}");
             let (m, body) = parse_meta(&pt).unwrap();
-            assert_eq!(m.encode(), meta);
+            assert_eq!(m.encode().unwrap(), meta);
             assert_eq!(body, b"{\"a\":1}");
             assert_eq!(m.kind(), meta[0]);
         }
@@ -537,5 +556,35 @@ mod tests {
             assert_eq!(e.code(), code);
             assert!(E::ALL.contains(&e));
         }
+    }
+
+    #[test]
+    fn size_limit_is_capped_at_the_spec_maximum() {
+        let big = vec![0u8; MAX_ENVELOPE_SIZE + 1];
+        assert_eq!(parse_request(&big, usize::MAX).unwrap_err(), E::TooLarge);
+        assert_eq!(
+            parse_request(&big[..MAX_ENVELOPE_SIZE], usize::MAX).unwrap_err(),
+            E::UnsupportedVersion
+        );
+    }
+
+    #[test]
+    fn bound_values_debug_prints_only_lengths() {
+        let b = BoundValues::new(b"POST", b"/pay?token=SECRET", b"application/json").unwrap();
+        let dbg = format!("{b:?}");
+        assert!(
+            !dbg.contains("SECRET") && !dbg.contains("json") && !dbg.contains("80, 79"),
+            "{dbg}"
+        );
+    }
+
+    #[test]
+    fn meta_encode_rejects_timestamp_out_of_range() {
+        let m = Meta {
+            timestamp: 1 << 63,
+            request_id: &[7; 16],
+            device: None,
+        };
+        assert_eq!(m.encode().unwrap_err(), E::MalformedMeta);
     }
 }

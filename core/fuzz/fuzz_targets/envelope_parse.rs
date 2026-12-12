@@ -23,6 +23,10 @@ fuzz_target!(|data: &[u8]| {
         )),
     }
 
+    if let Some(max) = data.len().checked_sub(1) {
+        assert_eq!(parse_request(data, max).err(), Some(E::TooLarge));
+    }
+
     match parse_response(SUITE, data) {
         Ok((nonce, ct)) => assert_eq!([nonce, ct].concat(), data),
         Err(e) => assert_eq!(e, E::ResponseTooShort),
@@ -30,7 +34,8 @@ fuzz_target!(|data: &[u8]| {
 
     match parse_meta(data) {
         Ok((meta, body)) => {
-            assert_eq!([meta.encode().as_slice(), body].concat(), data);
+            let encoded = meta.encode().unwrap();
+            assert_eq!([encoded.as_slice(), body].concat(), data);
         }
         Err(e) => assert_eq!(e, E::MalformedMeta),
     }
