@@ -68,6 +68,7 @@ jobs:
     paths: [testbed/**]
     run: >-
       shellcheck testbed/smoke &&
+      npm ci --prefix testbed/demo-server &&
       node --test "testbed/test/*.test.mjs" &&
       testbed/smoke
   android:
@@ -149,9 +150,9 @@ features:
       - "examples/README.md"
 
   - id: F96-testbed
-    description: End-to-end testbed - body-logging gateway, stub server, canary check
+    description: End-to-end testbed - demo API server, body-logging gateways, echo stub, canary check
     paths:
       - "testbed/**"
     tests:
-      - 'node --test "testbed/test/*.test.mjs"'
+      - 'npm ci --prefix testbed/demo-server && node --test "testbed/test/*.test.mjs"'
       - "testbed/smoke"
