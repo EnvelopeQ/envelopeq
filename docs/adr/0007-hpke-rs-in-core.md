@@ -29,8 +29,8 @@ The primitives underneath come from libcrux through `hpke-rs-libcrux`. Its
 - This supersedes the HPKE library named in the constraints of ADR 0001. The rule that
   primitives come only from libcrux stays.
 - This amends ADR 0006 D4: the three crates are now dependencies of the core too.
-  `deny.toml` adds `envelopeq-core` to the wrappers of the three bans. The MPL-2.0 license
-  exceptions for these crates already exist and do not change.
+  The T2.2 code PR adds `envelopeq-core` to the wrappers of the three bans in `deny.toml`.
+  The MPL-2.0 license exceptions for these crates already exist and do not change.
 - Exit condition: when `libcrux-hpke` is released on crates.io and passes the v1 vectors,
   the core switches to it and drops the `hpke-rs` crates and their `deny.toml` entries.
   The switch changes no wire format and needs no new ADR, only the approval that every
