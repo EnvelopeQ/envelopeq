@@ -1,5 +1,6 @@
 package dev.envelopeq.demobank.scenarios
 
+import dev.envelopeq.demobank.api.ApiResult
 import dev.envelopeq.demobank.api.DemoApi
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -100,6 +101,22 @@ class ScenariosTest {
         }
 
     @Test
+    fun aPaddedCanaryIsSentTrimmed() =
+        runTest {
+            server.enqueue(accepted)
+
+            scenarios.run(Scenario.CANARY, canary = "  $CANARY\n")
+            val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertEquals(CANARY, body.getValue("reference").jsonPrimitive.content)
+        }
+
+    @Test
+    fun outcomeOfABooleanSuccessIsPlainOk() {
+        // Only the PIN scenario adds `verified=`; another Boolean result must not.
+        assertEquals("ok", outcome(ApiResult.Success(true)))
+    }
+
+    @Test
     fun canaryWithoutAValueSendsNothing() =
         runTest {
             assertEquals("error no canary", scenarios.run(Scenario.CANARY, canary = " "))
@@ -128,6 +145,22 @@ class ScenariosTest {
                 assertFalse(line, PIN in line)
                 assertFalse(line, CANARY in line)
                 assertFalse(line, "message" in line)
+            }
+        }
+
+    @Test
+    fun anErrorCodeThatIsNotAShortIdentifierIsNeverLogged() =
+        runTest {
+            // `code` is the only server field that reaches the log; the filter must drop these.
+            val longCode = "A".repeat(65)
+            server.enqueue(json(400, """{"code":"$CANARY"}"""))
+            server.enqueue(json(400, """{"code":"$longCode"}"""))
+
+            assertEquals("error 400", scenarios.run(Scenario.PAYMENT))
+            assertEquals("error 400", scenarios.run(Scenario.PAYMENT))
+            logged.forEach { line ->
+                assertFalse(line, CANARY in line)
+                assertFalse(line, longCode in line)
             }
         }
 

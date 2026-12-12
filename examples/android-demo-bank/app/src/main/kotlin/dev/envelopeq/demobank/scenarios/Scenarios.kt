@@ -18,7 +18,10 @@ public enum class Scenario {
     /** The same payment twice with identical bytes. With the SDK the second must fail with `E4xx`. */
     REPLAY,
 
-    /** A payment whose `reference` is a testbed canary. Without the SDK it shows up in the gateway log. */
+    /**
+     * A payment whose `reference` is a testbed canary, with surrounding whitespace trimmed (a pasted value
+     * often ends in a newline). Without the SDK it shows up in the gateway log.
+     */
     CANARY,
 }
 
@@ -41,7 +44,10 @@ public class Scenarios(
     private val pin: String,
     private val log: OutcomeLog,
 ) {
-    /** Runs [scenario]; [canary] is used only by [Scenario.CANARY], as the payment `reference`. */
+    /**
+     * Runs [scenario]; [canary] is used only by [Scenario.CANARY], trimmed, as the payment `reference`.
+     * The PIN check reads `ok verified=<b>`; every other success reads `ok`.
+     */
     public suspend fun run(
         scenario: Scenario,
         canary: String = "",
@@ -50,7 +56,7 @@ public class Scenarios(
             when (scenario) {
                 Scenario.ACCOUNTS -> outcome(api.accounts())
                 Scenario.PAYMENT -> outcome(api.pay(DEMO_PAYMENT))
-                Scenario.PIN -> outcome(api.verifyPin(pin))
+                Scenario.PIN -> pinOutcome(api.verifyPin(pin))
                 Scenario.REPLAY -> replay()
                 Scenario.CANARY ->
                     if (canary.isBlank()) {
@@ -62,6 +68,9 @@ public class Scenarios(
         log.write("scenario=${scenario.name.lowercase()} outcome=$outcome")
         return outcome
     }
+
+    private fun pinOutcome(result: ApiResult<Boolean>): String =
+        if (result is ApiResult.Success) "ok verified=${result.value}" else outcome(result)
 
     /** One request object, serialized the same way twice, so both bodies are byte-identical. */
     private suspend fun replay(): String {
@@ -84,12 +93,12 @@ public class Scenarios(
 }
 
 /**
- * A short, body-free text for [result]: `ok` (`ok verified=<b>` for a PIN check), `error <status> [code]`,
- * `error network <kind>` or `error malformed <status>`.
+ * A short, body-free text for [result]: `ok`, `error <status> [code]`, `error network <kind>` or
+ * `error malformed <status>`. It never looks at the success value.
  */
-public fun outcome(result: ApiResult<*>): String =
+internal fun outcome(result: ApiResult<*>): String =
     when (result) {
-        is ApiResult.Success -> (result.value as? Boolean)?.let { "ok verified=$it" } ?: "ok"
+        is ApiResult.Success -> "ok"
         is ApiResult.HttpError -> listOfNotNull("error", result.status, result.code).joinToString(" ")
         is ApiResult.NetworkError -> "error network ${result.kind}"
         is ApiResult.MalformedResponse -> "error malformed ${result.status}"
