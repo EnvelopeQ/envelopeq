@@ -19,12 +19,32 @@ the canary check proves an intermediary sees only envelopes. The exception is li
 ## Run it
 
 `testbed/smoke` (Docker with a compose v2 that has `up --wait-timeout`, Node 24, curl,
-gzip) starts the gateway and a stub server that echoes requests (`compose.yaml`), sends a
-plaintext request carrying a fresh canary, and checks that the canary check catches it. It
-also checks a canary that was never sent (must not be found) and the gateway's stdout (must
-carry no body). CI runs it in the `testbed` job; `node --test "testbed/test/*.test.mjs"` runs
-the unit tests, including the gateway itself against an in-process upstream (`PORT`,
-`UPSTREAM` and `LOG_FILE` override the compose defaults).
+gzip) builds and starts `compose.yaml`:
+
+- `gateway` (`127.0.0.1:8080`) in front of `demo-server`, the demo API without the SDK
+  (`demo-api.md`).
+- `gateway-echo` (`127.0.0.1:8090`) in front of `stub-server`, which echoes requests, so the
+  response direction and gzip decoding of the body log are checked too.
+
+It gets `200` from `GET /accounts` through the gateway, sends a plaintext payment with a fresh
+canary in `reference` and checks that the canary check catches it in the body log, and that
+neither that canary nor one in a malformed request appears in the demo server's logs. Through
+`gateway-echo` it checks the response direction and a gzip request. It also checks a canary
+that was never sent (must not be found) and both gateways' stdout (must carry no body). CI
+runs it in the `testbed` job.
+
+Unit tests: `npm ci --prefix testbed/demo-server && node --test "testbed/test/*.test.mjs"`.
+They include the gateway itself against an in-process upstream (`PORT`, `UPSTREAM` and
+`LOG_FILE` override the compose defaults) and the demo server on a random port.
+
+## Demo server
+
+`testbed/demo-server/` is an Express 5 app (`app.mjs`, `createApp({ pin, log })`, no
+`listen`, so tests and the SDK middleware can wrap it) and `server.mjs`, which listens on
+`PORT` (default 8082) with the PIN from `DEMO_PIN` (default `1234`, synthetic). Run it alone
+with `npm ci && node server.mjs` in that folder. It logs one line per request (method, path
+without the query, status, duration) and never a body, a query, a header, the PIN or a
+payment reference. In compose it has no published port and no outbound network.
 
 The gateway writes one JSON line per request and per response to
 `/var/log/gateway/bodies.jsonl`, a `tmpfs` inside its container: never stdout, never the host,
@@ -33,7 +53,7 @@ gone at `docker compose down`. So bodies stay out of the public Actions log. Lin
 responses only, `bodyEncoding` is `utf8` or `base64`).
 Bodies over 8 MiB, raw or decoded, are not kept: a request over the cap gets `413` and is not
 forwarded, a response over the cap gets `502`. The containers drop all capabilities, and the
-stub server has no outbound network.
+demo and stub servers have no outbound network.
 
 ## Canary check
 
