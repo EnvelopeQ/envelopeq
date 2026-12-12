@@ -51,10 +51,15 @@ never echoes input.
 | 404 | `not_found` | unknown path |
 | 405 | `method_not_allowed` | known path, wrong method |
 | 413 | `payload_too_large` | body over 16 KiB |
-| 415 | `unsupported_media_type` | `Content-Type` is not `application/json`, or an unsupported charset or encoding |
+| 415 | `unsupported_media_type` | a `POST` whose `Content-Type` is not `application/json`, or an unsupported charset or encoding |
 | 422 | `currency_mismatch` | `currency` is not the account's currency |
 | 422 | `insufficient_funds` | `amountMinor` is over the balance |
 | 500 | `internal_error` | anything else |
+
+Order of the checks: `415` and `413` come first, for any `POST` path, before `404`
+`not_found`, `405` and the body rules. So `POST /accounts` with `text/plain` is `415`, and
+`GET` ignores the `Content-Type`. For `POST /payments` the order is `invalid_request`,
+then `unknown_account`, then `currency_mismatch`, then `insufficient_funds`.
 
 ## Not part of the API
 
