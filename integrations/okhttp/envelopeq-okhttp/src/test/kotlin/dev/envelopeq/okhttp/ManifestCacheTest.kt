@@ -192,4 +192,44 @@ class ManifestCacheTest {
         assertSame(first, cache.current())
         assertEquals(2, source.fetches.get())
     }
+
+    @Test
+    fun fallbackIsRecheckedAfterASlowFailingFetch() {
+        val source = FakeSource()
+        val cache = cache(source)
+        cache.current()
+        clock.advance(3_600 - 30)
+        source.fail = true
+        source.during = { clock.advance(90) }
+        val e = expectFailure("cached manifest expired during the fetch") { cache.current() }
+        assertTrue("the fetch failure, not the stale manifest", e !is EnvelopeIOException)
+    }
+
+    @Test
+    fun cachedStateIsPassedWhenTheStoreHasNone() {
+        val source = FakeSource()
+        val cache = cache(source)
+        val first = cache.current()
+        store.delete(service)
+        clock.advance(3_601)
+        cache.current()
+        assertEquals(first.state.serial, verifier.storedSeen[1]!!.serial)
+    }
+
+    @Test
+    fun nonIOExceptionFromTheStoreIsThrownAsIOException() {
+        val failing =
+            object : ManifestStore by store {
+                override fun save(
+                    service: ByteArray,
+                    state: ManifestState,
+                ): Unit = throw IllegalArgumentException("test store failure")
+            }
+        try {
+            ManifestCache(service, FakeSource(), verifier, failing, clock).current()
+            fail("save failure did not fail the call")
+        } catch (e: IOException) {
+            assertTrue("cause kept", e.cause is IllegalArgumentException)
+        }
+    }
 }

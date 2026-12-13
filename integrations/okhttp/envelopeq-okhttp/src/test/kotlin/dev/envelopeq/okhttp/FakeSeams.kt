@@ -63,9 +63,14 @@ internal class FakeSource(
     @Volatile
     var fail: Boolean = false
 
+    /** Runs during each fetch, for example to move the clock while the fetch is in flight. */
+    @Volatile
+    var during: () -> Unit = {}
+
     override fun fetch(): ByteArray {
         fetches.incrementAndGet()
         if (delayMillis > 0) Thread.sleep(delayMillis)
+        during()
         if (fail) throw IOException("test fetch failure")
         return TEST_MANIFEST.copyOf()
     }

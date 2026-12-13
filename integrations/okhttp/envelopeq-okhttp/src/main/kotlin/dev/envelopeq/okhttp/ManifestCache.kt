@@ -1,5 +1,6 @@
 package dev.envelopeq.okhttp
 
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -84,14 +85,27 @@ internal class ManifestCache(
                 inFlight = null
             }
             flight.complete(manifest)
+        } catch (e: IOException) {
+            fail(flight, e)
+        } catch (e: RuntimeException) {
+            // OkHttp hands only an IOException to Callback.onFailure; anything else would
+            // crash its dispatcher thread.
+            fail(flight, IOException("manifest cache failed", e))
         } catch (e: Throwable) {
-            synchronized(lock) { inFlight = null }
-            flight.completeExceptionally(e)
+            fail(flight, e)
         }
     }
 
+    private fun fail(
+        flight: CompletableFuture<VerifiedManifest>,
+        failure: Throwable,
+    ) {
+        synchronized(lock) { inFlight = null }
+        flight.completeExceptionally(failure)
+    }
+
     private fun fetchAndVerify(): VerifiedManifest {
-        val stored =
+        val loaded =
             store.load(service)?.let { state ->
                 if (verifier.isSignerConfigured(state)) {
                     state
@@ -100,6 +114,9 @@ internal class ManifestCache(
                     null
                 }
             }
+        // Defence in depth: a store that lost its state must not turn off the rollback check
+        // (2.3.3 step 8) while this process still knows the last accepted manifest.
+        val stored = loaded ?: synchronized(lock) { cached }?.state?.takeIf { verifier.isSignerConfigured(it) }
         val body = source.fetch()
         val manifest = verifier.verify(body, clock.now(), stored)
         store.save(service, manifest.state)
@@ -116,6 +133,8 @@ internal class ManifestCache(
             Thread.currentThread().interrupt()
             throw InterruptedIOException("interrupted while waiting for the manifest").apply { initCause(e) }
         } catch (e: ExecutionException) {
-            fallback ?: throw (e.cause ?: e)
+            // The fetch may have taken long: recheck the fallback at the time it is used (2.3.4).
+            if (fallback == null || !passesRecheck(fallback, clock.now())) throw (e.cause ?: e)
+            fallback
         }
 }

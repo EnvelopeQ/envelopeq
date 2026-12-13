@@ -98,6 +98,47 @@ class FileManifestStoreTest {
     }
 
     @Test
+    fun deleteRemovesACorruptFile() {
+        val dir = folder.newFolder()
+        File(dir, "envelopeq-manifest-state").writeBytes(byteArrayOf(1, 0))
+        FileManifestStore(dir).delete(service)
+        assertNull(FileManifestStore(dir).load(service))
+    }
+
+    @Test
+    fun emptyServiceInTheFileIsCorrupt() {
+        val dir = folder.newFolder()
+        val bytes = byteArrayOf(1, 0) + ByteArray(20)
+        File(dir, "envelopeq-manifest-state").writeBytes(bytes)
+        try {
+            FileManifestStore(dir).load(service)
+            fail("empty service loaded")
+        } catch (_: IOException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun oversizeFileIsCorrupt() {
+        val dir = folder.newFolder()
+        File(dir, "envelopeq-manifest-state").writeBytes(ByteArray(70_000) { 1 })
+        try {
+            FileManifestStore(dir).load(service)
+            fail("oversize file loaded")
+        } catch (_: IOException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun serialAbove2To63RoundTrips() {
+        val dir = folder.newFolder()
+        val state = ManifestState(Long.MIN_VALUE, 1, payload)
+        FileManifestStore(dir).save(service, state)
+        assertState(state, FileManifestStore(dir).load(service))
+    }
+
+    @Test
     fun emptyDirectoryLoadsAbsent() {
         assertNull(FileManifestStore(folder.newFolder()).load(service))
     }

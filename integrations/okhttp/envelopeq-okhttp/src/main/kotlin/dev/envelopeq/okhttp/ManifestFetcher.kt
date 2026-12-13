@@ -15,9 +15,12 @@ import java.io.IOException
  * a plain [IOException] without a spec code.
  */
 internal class ManifestFetcher(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val url: HttpUrl,
 ) : ManifestSource {
+    // No redirect from HTTPS to HTTP; the signatures decide integrity either way.
+    private val client = client.newBuilder().followSslRedirects(false).build()
+
     override fun fetch(): ByteArray {
         val request =
             Request
@@ -29,6 +32,7 @@ internal class ManifestFetcher(
             if (!response.isSuccessful) {
                 throw IOException("manifest fetch failed with HTTP status ${response.code}")
             }
+            // No body is an empty manifest, which the verifier rejects with E301.
             val body = response.body ?: return ByteArray(0)
             if (body.contentLength() > MAX_MANIFEST) throw tooLarge()
             val source = body.source()

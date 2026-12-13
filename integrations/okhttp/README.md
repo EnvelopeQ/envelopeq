@@ -15,7 +15,8 @@ What is here:
   implementations:
   - `FileManifestStore(directory)`: one service per directory. On Android use a directory
     under `noBackupFilesDir`, so the state is not restored to another device. An app with
-    several services gives each its own directory.
+    several services gives each its own directory. A corrupt state file fails every call
+    (it is never read as "no state"); `delete(service)` removes it.
   - `InMemoryManifestStore`: for tests and platforms without storage; open to manifest
     rollback after each restart.
 

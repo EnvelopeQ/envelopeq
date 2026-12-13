@@ -7,8 +7,10 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 
 /**
  * Keeps the [ManifestState] of a service across restarts (spec 2.3.3: the client MUST keep the
@@ -63,7 +65,8 @@ public class InMemoryManifestStore : ManifestStore {
  * The file has a fixed name, so its length does not depend on the service identifier. It holds
  * the service bytes and the state; [load] of another service returns null and [save] of another
  * service fails with [IllegalArgumentException]. Use one directory per service. Writes go to a
- * temporary file that is then renamed, so a crash leaves the old or the new state.
+ * temporary file that is then renamed, so a crash leaves the old or the new state. A corrupt
+ * file fails [load] and [save] (it is never read as "no state"); [delete] removes it.
  *
  * On Android, use a directory under `Context.getNoBackupFilesDir()` so the state is not
  * restored to another device.
@@ -102,20 +105,36 @@ public class FileManifestStore(
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING,
             )
+            syncDirectory()
+        }
+    }
+
+    /** Makes the rename durable, so a power loss cannot bring back an older state (2.3.3). */
+    private fun syncDirectory() {
+        try {
+            FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        } catch (_: IOException) {
+            // Some platforms cannot open or sync a directory; the rename is still atomic there.
         }
     }
 
     override fun delete(service: ByteArray) {
         synchronized(lock) {
-            val stored = read() ?: return
-            if (stored.first.contentEquals(service) && !file.delete() && file.exists()) {
-                throw IOException("cannot delete the manifest state file")
-            }
+            // A corrupt file is deleted too: this is how an app recovers from one.
+            val stored =
+                try {
+                    read() ?: return
+                } catch (_: IOException) {
+                    null
+                }
+            val ours = stored == null || stored.first.contentEquals(service)
+            if (ours && !file.delete() && file.exists()) throw IOException("cannot delete the manifest state file")
         }
     }
 
     private fun read(): Pair<ByteArray, ManifestState>? {
         if (!file.exists()) return null
+        if (file.length() > MAX_FILE) throw corrupt()
         return try {
             decode(file.readBytes())
         } catch (e: EOFException) {
@@ -127,6 +146,7 @@ public class FileManifestStore(
         DataInputStream(bytes.inputStream()).use { input ->
             ensure(input.readUnsignedByte() == FORMAT)
             val service = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
+            ensure(service.isNotEmpty())
             val serial = input.readLong()
             val issuedAt = input.readLong()
             val length = input.readInt()
@@ -165,5 +185,6 @@ public class FileManifestStore(
         const val TEMP_NAME = "envelopeq-manifest-state.tmp"
         const val FORMAT = 1
         const val MAX_SERVICE = 255
+        const val MAX_FILE = 1L + 1 + MAX_SERVICE + 8 + 8 + 4 + MAX_MANIFEST
     }
 }
