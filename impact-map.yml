@@ -78,6 +78,11 @@ jobs:
     run: >-
       cd examples/android-demo-bank &&
       ./gradlew --no-daemon test lint checkReleaseCleartext ktlintCheck detekt
+  okhttp:
+    paths: [integrations/okhttp/**]
+    run: >-
+      cd integrations/okhttp &&
+      ./gradlew --no-daemon test lint ktlintCheck detekt
 
 features:
   - id: F00-repo
@@ -96,6 +101,7 @@ features:
     paths:
       - "docs/**"
       - "bindings/README.md"
+      - "integrations/README.md"
 
   - id: F02-tooling
     description: Repository scripts and this impact map
@@ -138,6 +144,13 @@ features:
     paths:
       - "ffi/**"
     depends_on: [F12-core]
+
+  - id: F21-okhttp
+    description: OkHttp integration for Android - manifest fetch, cache and store so far (T3.3)
+    paths:
+      - "integrations/okhttp/**"
+    tests:
+      - "cd integrations/okhttp && ./gradlew test lint ktlintCheck detekt"
 
   - id: F90-android-demo-bank
     description: Android demo-bank app over plain HTTP, without the SDK yet (T2.10)
