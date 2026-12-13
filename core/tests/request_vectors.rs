@@ -11,13 +11,12 @@ use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../test-vectors/v1/request.json");
 
+/// Panics without the value: it can be a key, a plaintext or a whole envelope (1.7).
 fn hex(v: &Value) -> Vec<u8> {
-    let s = v
-        .as_str()
-        .unwrap_or_else(|| panic!("not a hex string: {v}"));
+    let s = v.as_str().unwrap_or_else(|| panic!("not a hex string"));
     (0..s.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or_else(|_| panic!("not hex: {s}")))
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or_else(|_| panic!("not hex")))
         .collect()
 }
 
@@ -103,7 +102,11 @@ fn request_vectors() {
         let opened = open(&parts, &sk, &bound);
 
         if g == Group::E201 {
-            assert_eq!(opened.unwrap_err(), EnvelopeError::OpenFailed, "{id}");
+            // Not unwrap_err: its panic would print the opened plaintext.
+            assert!(
+                matches!(opened, Err(EnvelopeError::OpenFailed)),
+                "{id}: expected E201"
+            );
             continue;
         }
         let seal_in = &v["seal"];
