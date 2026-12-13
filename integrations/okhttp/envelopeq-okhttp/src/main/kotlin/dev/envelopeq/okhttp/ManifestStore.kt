@@ -1,0 +1,169 @@
+package dev.envelopeq.okhttp
+
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * Keeps the [ManifestState] of a service across restarts (spec 2.3.3: the client MUST keep the
+ * stored manifest state wherever the platform has persistent storage).
+ *
+ * `service` is the configured service identifier, 1 to 255 bytes, compared byte-exact.
+ */
+public interface ManifestStore {
+    /** The stored state of [service], or null if there is none. */
+    @Throws(IOException::class)
+    public fun load(service: ByteArray): ManifestState?
+
+    /** Stores [state] for [service], replacing any older state. */
+    @Throws(IOException::class)
+    public fun save(
+        service: ByteArray,
+        state: ManifestState,
+    )
+
+    /** Deletes the stored state of [service], if any. */
+    @Throws(IOException::class)
+    public fun delete(service: ByteArray)
+}
+
+/**
+ * A [ManifestStore] in memory. The state is lost on restart, so a client that uses it is open
+ * to manifest rollback after each restart, within the manifest lifetime (2.3.3). Meant for tests
+ * and for platforms without persistent storage.
+ */
+public class InMemoryManifestStore : ManifestStore {
+    private val states = HashMap<String, ManifestState>()
+
+    override fun load(service: ByteArray): ManifestState? = synchronized(states) { states[key(service)] }
+
+    override fun save(
+        service: ByteArray,
+        state: ManifestState,
+    ) {
+        synchronized(states) { states[key(service)] = state }
+    }
+
+    override fun delete(service: ByteArray) {
+        synchronized(states) { states.remove(key(service)) }
+    }
+
+    private fun key(service: ByteArray): String = service.joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * A [ManifestStore] that keeps the state of one service in a file in [directory].
+ *
+ * The file has a fixed name, so its length does not depend on the service identifier. It holds
+ * the service bytes and the state; [load] of another service returns null and [save] of another
+ * service fails with [IllegalArgumentException]. Use one directory per service. Writes go to a
+ * temporary file that is then renamed, so a crash leaves the old or the new state.
+ *
+ * On Android, use a directory under `Context.getNoBackupFilesDir()` so the state is not
+ * restored to another device.
+ */
+public class FileManifestStore(
+    private val directory: File,
+) : ManifestStore {
+    private val file = File(directory, FILE_NAME)
+    private val temp = File(directory, TEMP_NAME)
+    private val lock = Any()
+
+    override fun load(service: ByteArray): ManifestState? =
+        synchronized(lock) {
+            val stored = read() ?: return null
+            if (stored.first.contentEquals(service)) stored.second else null
+        }
+
+    override fun save(
+        service: ByteArray,
+        state: ManifestState,
+    ) {
+        require(service.size in 1..MAX_SERVICE) { "service must be 1 to 255 bytes" }
+        synchronized(lock) {
+            val stored = read()
+            require(stored == null || stored.first.contentEquals(service)) {
+                "this directory holds the state of another service"
+            }
+            directory.mkdirs()
+            FileOutputStream(temp).use { out ->
+                out.write(encode(service, state))
+                out.fd.sync()
+            }
+            Files.move(
+                temp.toPath(),
+                file.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+    }
+
+    override fun delete(service: ByteArray) {
+        synchronized(lock) {
+            val stored = read() ?: return
+            if (stored.first.contentEquals(service) && !file.delete() && file.exists()) {
+                throw IOException("cannot delete the manifest state file")
+            }
+        }
+    }
+
+    private fun read(): Pair<ByteArray, ManifestState>? {
+        if (!file.exists()) return null
+        return try {
+            decode(file.readBytes())
+        } catch (e: EOFException) {
+            throw corrupt().apply { initCause(e) }
+        }
+    }
+
+    private fun decode(bytes: ByteArray): Pair<ByteArray, ManifestState> =
+        DataInputStream(bytes.inputStream()).use { input ->
+            ensure(input.readUnsignedByte() == FORMAT)
+            val service = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
+            val serial = input.readLong()
+            val issuedAt = input.readLong()
+            val length = input.readInt()
+            ensure(length in 0..MAX_MANIFEST)
+            val payload = ByteArray(length).also { input.readFully(it) }
+            ensure(input.available() == 0)
+            service to ManifestState(serial, issuedAt, payload)
+        }
+
+    private fun ensure(valid: Boolean) {
+        if (!valid) throw corrupt()
+    }
+
+    private fun encode(
+        service: ByteArray,
+        state: ManifestState,
+    ): ByteArray {
+        val payload = state.payload
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeByte(FORMAT)
+            out.writeByte(service.size)
+            out.write(service)
+            out.writeLong(state.serial)
+            out.writeLong(state.issuedAt)
+            out.writeInt(payload.size)
+            out.write(payload)
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun corrupt() = IOException("manifest state file is corrupt")
+
+    private companion object {
+        const val FILE_NAME = "envelopeq-manifest-state"
+        const val TEMP_NAME = "envelopeq-manifest-state.tmp"
+        const val FORMAT = 1
+        const val MAX_SERVICE = 255
+    }
+}

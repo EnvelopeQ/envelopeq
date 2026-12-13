@@ -1,0 +1,77 @@
+package dev.envelopeq.okhttp
+
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/** A clock the test moves by hand. */
+internal class FakeClock(
+    start: Long = 1_000_000,
+) : Clock {
+    private val time = AtomicLong(start)
+
+    override fun now(): Long = time.get()
+
+    fun advance(seconds: Long) {
+        time.addAndGet(seconds)
+    }
+}
+
+/**
+ * A verifier that accepts any body and records what it was given. Each verified manifest is
+ * valid from `now` for [lifetime] seconds; `recheck` fails once `now` passes `expiresAt`.
+ */
+internal class FakeVerifier(
+    var lifetime: Long = 3_600,
+) : ManifestVerifier {
+    val verifyCalls = AtomicInteger()
+    val recheckCalls = AtomicInteger()
+    val storedSeen = mutableListOf<ManifestState?>()
+    var failVerify: Boolean = false
+    var signerConfigured: Boolean = true
+    private val serial = AtomicLong()
+
+    override fun verify(
+        body: ByteArray,
+        now: Long,
+        stored: ManifestState?,
+    ): VerifiedManifest {
+        verifyCalls.incrementAndGet()
+        synchronized(storedSeen) { storedSeen += stored }
+        if (failVerify) throw EnvelopeIOException("E303", "manifest signature does not verify")
+        val state = ManifestState(serial.incrementAndGet(), now, body)
+        return VerifiedManifest(state, now, now + lifetime)
+    }
+
+    override fun isSignerConfigured(stored: ManifestState): Boolean = signerConfigured
+
+    override fun recheck(
+        manifest: VerifiedManifest,
+        now: Long,
+    ) {
+        recheckCalls.incrementAndGet()
+        if (now > manifest.expiresAt) throw EnvelopeIOException("E304", "manifest is not valid now")
+    }
+}
+
+/** A manifest source that counts fetches and fails on request. */
+internal class FakeSource(
+    private val delayMillis: Long = 0,
+) : ManifestSource {
+    val fetches = AtomicInteger()
+
+    @Volatile
+    var fail: Boolean = false
+
+    override fun fetch(): ByteArray {
+        fetches.incrementAndGet()
+        if (delayMillis > 0) Thread.sleep(delayMillis)
+        if (fail) throw IOException("test fetch failure")
+        return TEST_MANIFEST.copyOf()
+    }
+
+    companion object {
+        /** A fixed test pattern, not a real manifest. */
+        val TEST_MANIFEST: ByteArray = ByteArray(64) { 0x5A }
+    }
+}

@@ -1,0 +1,195 @@
+package dev.envelopeq.okhttp
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class ManifestCacheTest {
+    private val service = "bank.example".toByteArray()
+    private val clock = FakeClock()
+    private val verifier = FakeVerifier(lifetime = 3_600)
+    private val store = InMemoryManifestStore()
+
+    private fun cache(source: ManifestSource) = ManifestCache(service, source, verifier, store, clock)
+
+    private fun expectFailure(
+        case: String,
+        block: () -> Unit,
+    ): IOException {
+        try {
+            block()
+        } catch (e: IOException) {
+            return e
+        }
+        fail("$case: did not fail")
+        error("unreachable")
+    }
+
+    @Test
+    fun firstUseFetchesVerifiesAndSavesBeforeReturning() {
+        val source = FakeSource()
+        val manifest = cache(source).current()
+        assertEquals(1, source.fetches.get())
+        assertEquals(1, verifier.verifyCalls.get())
+        val saved = store.load(service)
+        assertNotNull("saved before use", saved)
+        assertEquals(manifest.state.serial, saved!!.serial)
+    }
+
+    @Test
+    fun secondUseFetchesNothingAndRechecks() {
+        val source = FakeSource()
+        val cache = cache(source)
+        val first = cache.current()
+        val rechecks = verifier.recheckCalls.get()
+        clock.advance(10)
+        assertSame(first, cache.current())
+        assertEquals(1, source.fetches.get())
+        assertTrue("recheck before every use", verifier.recheckCalls.get() > rechecks)
+    }
+
+    @Test
+    fun expiredManifestIsFetchedAgain() {
+        val source = FakeSource()
+        val cache = cache(source)
+        val first = cache.current()
+        clock.advance(3_601)
+        val second = cache.current()
+        assertEquals(2, source.fetches.get())
+        assertTrue("a new manifest", first !== second)
+    }
+
+    @Test
+    fun failingRefreshInsideTheMarginUsesTheCachedManifest() {
+        val source = FakeSource()
+        val cache = cache(source)
+        val first = cache.current()
+        // Margin for a 3 600 s lifetime is 360 s.
+        clock.advance(3_600 - 300)
+        source.fail = true
+        assertSame(first, cache.current())
+        assertEquals(2, source.fetches.get())
+    }
+
+    @Test
+    fun failingFetchOutsideTheValidityFails() {
+        val source = FakeSource()
+        val cache = cache(source)
+        cache.current()
+        clock.advance(3_601)
+        source.fail = true
+        expectFailure("expired and fetch fails") { cache.current() }
+    }
+
+    @Test
+    fun refreshInsideTheMarginIsTriedAtMostOnceAMinute() {
+        val source = FakeSource()
+        val cache = cache(source)
+        cache.current()
+        clock.advance(3_600 - 300)
+        source.fail = true
+        cache.current()
+        clock.advance(30)
+        cache.current()
+        assertEquals("no second attempt within 60 s", 2, source.fetches.get())
+        clock.advance(30)
+        cache.current()
+        assertEquals("again after 60 s", 3, source.fetches.get())
+    }
+
+    @Test
+    fun refreshMarginIsTenPercentWithinOneMinuteAndOneHour() {
+        assertEquals(360L, refreshMargin(0, 3_600))
+        assertEquals(60L, refreshMargin(0, 100))
+        assertEquals(3_600L, refreshMargin(0, 1_000_000))
+    }
+
+    @Test(timeout = 20_000)
+    fun concurrentFirstUsesCauseOneFetch() {
+        val source = FakeSource(delayMillis = 200)
+        val cache = cache(source)
+        val threads = 20
+        val pool = Executors.newFixedThreadPool(threads)
+        val start = CountDownLatch(1)
+        val results =
+            (1..threads).map {
+                pool.submit<VerifiedManifest> {
+                    start.await()
+                    cache.current()
+                }
+            }
+        start.countDown()
+        val manifests = results.map { it.get(10, TimeUnit.SECONDS) }
+        pool.shutdown()
+        assertEquals(1, source.fetches.get())
+        assertTrue("all use the same manifest", manifests.all { it === manifests[0] })
+    }
+
+    @Test
+    fun storedStateIsPassedToVerifyAfterARestart() {
+        cache(FakeSource()).current()
+        val saved = store.load(service)
+        clock.advance(3_601)
+        cache(FakeSource()).current()
+        assertNull("no stored state on the first fetch", verifier.storedSeen[0])
+        assertEquals(saved!!.serial, verifier.storedSeen[1]!!.serial)
+    }
+
+    @Test
+    fun stateOfARemovedSignerIsDeletedAndPassedAsAbsent() {
+        cache(FakeSource()).current()
+        verifier.signerConfigured = false
+        verifier.failVerify = true
+        expectFailure("verify fails") { cache(FakeSource()).current() }
+        assertNull("deleted", store.load(service))
+        assertNull("passed as absent", verifier.storedSeen[1])
+    }
+
+    @Test
+    fun verifierFailureIsThrownWithItsCode() {
+        verifier.failVerify = true
+        val e = expectFailure("verify fails") { cache(FakeSource()).current() }
+        assertEquals("E303", (e as EnvelopeIOException).code)
+        assertNull("nothing saved", store.load(service))
+    }
+
+    @Test
+    fun staleMarkFetchesOnceAndAtMostOnceAMinute() {
+        val source = FakeSource()
+        val cache = cache(source)
+        cache.current()
+        clock.advance(100)
+        cache.markStale()
+        cache.current()
+        assertEquals("fetched after E310", 2, source.fetches.get())
+        cache.current()
+        assertEquals("mark cleared", 2, source.fetches.get())
+        clock.advance(10)
+        cache.markStale()
+        cache.current()
+        assertEquals("second E310 within 60 s", 2, source.fetches.get())
+        clock.advance(50)
+        cache.current()
+        assertEquals("after 60 s", 3, source.fetches.get())
+    }
+
+    @Test
+    fun staleMarkWithAFailingFetchUsesTheCachedManifest() {
+        val source = FakeSource()
+        val cache = cache(source)
+        val first = cache.current()
+        clock.advance(100)
+        cache.markStale()
+        source.fail = true
+        assertSame(first, cache.current())
+        assertEquals(2, source.fetches.get())
+    }
+}
