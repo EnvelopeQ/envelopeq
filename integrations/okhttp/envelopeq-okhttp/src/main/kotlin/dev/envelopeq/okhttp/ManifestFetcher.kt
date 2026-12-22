@@ -4,7 +4,6 @@ import okhttp3.CacheControl
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.Buffer
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -49,12 +48,7 @@ internal class ManifestFetcher(
             // No body is an empty manifest, which the verifier rejects with E301.
             val body = response.body ?: return ByteArray(0)
             if (body.contentLength() > MAX_MANIFEST) throw tooLarge()
-            val source = body.source()
-            val buffer = Buffer()
-            val limit = MAX_MANIFEST + 1L
-            while (buffer.size < limit) {
-                if (source.read(buffer, limit - buffer.size) == -1L) break
-            }
+            val buffer = body.source().readUpTo(MAX_MANIFEST + 1L)
             if (buffer.size > MAX_MANIFEST) throw tooLarge()
             return buffer.readByteArray()
         }

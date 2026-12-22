@@ -1,0 +1,198 @@
+package dev.envelopeq.okhttp
+
+import dev.envelopeq.okhttp.InterceptorFixture.Companion.PLAINTEXT
+import dev.envelopeq.okhttp.InterceptorFixture.Companion.envelopeResponse
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSink
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/** The request side of [EnvelopeInterceptor]: what is sealed, what is sent, failing closed. */
+class EnvelopeRequestTest {
+    @get:Rule
+    internal val fixture = InterceptorFixture()
+
+    private val server get() = fixture.server
+    private val codec get() = fixture.codec
+
+    private fun request(url: String): Request.Builder = Request.Builder().url(server.url("/").resolve(url)!!)
+
+    @Test
+    fun targetIsTheOneOnTheWire() {
+        val targets =
+            mapOf(
+                "/a%2Fb?x=1" to "/a%2Fb?x=1",
+                "/p?" to "/p?",
+                "/p" to "/p",
+                "/" to "/",
+                "/č?q=ž" to "/%C4%8D?q=%C5%BE",
+            )
+        for ((url, target) in targets) {
+            server.enqueue(envelopeResponse())
+            fixture.execute(request(url).post(ByteArray(1).toRequestBody()).build()).close()
+            assertEquals("sealed target of $url", target, codec.sealed.last().target)
+            assertEquals("wire target of $url", target, server.takeRequest().path)
+        }
+    }
+
+    @Test
+    fun methodContentTypeAndBodyReachSealUnchanged() {
+        server.enqueue(envelopeResponse())
+        val type = "application/json; charset=utf-8"
+        val body = PLAINTEXT.toByteArray().toRequestBody(type.toMediaType())
+        fixture.execute(request("/p").patch(body).build()).close()
+        val call = codec.sealed.single()
+        assertEquals("PATCH", call.method)
+        assertEquals(type, call.contentType)
+        assertTrue("plaintext", PLAINTEXT.toByteArray().contentEquals(call.body))
+        val sent = server.takeRequest()
+        assertEquals("PATCH", sent.method)
+        assertEquals(type, sent.getHeader("EnvelopeQ-Content-Type"))
+    }
+
+    @Test
+    fun contentTypeHeaderCountsWhenTheBodyHasNoType() {
+        server.enqueue(envelopeResponse())
+        val body = ByteArray(1).toRequestBody()
+        fixture.execute(request("/p").header("Content-Type", "text/x-test").post(body).build()).close()
+        assertEquals("text/x-test", codec.sealed.single().contentType)
+        val sent = server.takeRequest()
+        assertEquals("text/x-test", sent.getHeader("EnvelopeQ-Content-Type"))
+        assertEquals(listOf("application/envelopeq-request"), sent.headers.values("Content-Type"))
+    }
+
+    @Test
+    fun emptyBodyWithoutATypeIsSealedWithoutTheHeader() {
+        server.enqueue(envelopeResponse())
+        // A value set by the app must not reach the server: it is not the one that is bound.
+        val request = request("/p").header("EnvelopeQ-Content-Type", "text/x-other").delete().build()
+        fixture.execute(request).close()
+        val call = codec.sealed.single()
+        assertEquals("DELETE", call.method)
+        assertNull("no content type", call.contentType)
+        assertEquals("empty plaintext", 0, call.body.size)
+        assertNull(server.takeRequest().getHeader("EnvelopeQ-Content-Type"))
+    }
+
+    @Test
+    fun onlyTheEnvelopeIsOnTheWire() {
+        server.enqueue(envelopeResponse())
+        val request =
+            fixture
+                .post()
+                .newBuilder()
+                .header("Accept-Encoding", "br")
+                .header("X-App", "kept")
+                .build()
+        fixture.execute(request).close()
+        val sent = server.takeRequest()
+        assertEquals("application/envelopeq-request", sent.getHeader("Content-Type"))
+        assertEquals(listOf("identity"), sent.headers.values("Accept-Encoding"))
+        assertEquals("kept", sent.getHeader("X-App"))
+        assertEquals("application/json", sent.getHeader("EnvelopeQ-Content-Type"))
+        assertEquals(FakeCodec.ENVELOPE.size.toString(), sent.getHeader("Content-Length"))
+        assertTrue("body is the envelope", FakeCodec.ENVELOPE.contentEquals(sent.body.readByteArray()))
+    }
+
+    @Test
+    fun requestWithoutABodyIsNotSent() {
+        // Spec 1.6: version 1 has no envelope for it, and 2.3.4 forbids sending it without one.
+        for (method in listOf("GET", "HEAD", "DELETE")) {
+            fixture.failure(method, request = request("/p").method(method, null).build())
+        }
+        assertEquals(0, server.requestCount)
+        assertEquals(0, codec.sealed.size)
+    }
+
+    @Test
+    fun duplexBodyIsNotSent() {
+        val duplex =
+            object : RequestBody() {
+                override fun contentType(): MediaType? = null
+
+                override fun isDuplex() = true
+
+                override fun writeTo(sink: BufferedSink) = Unit
+            }
+        fixture.failure("duplex", request = request("/p").post(duplex).build())
+        assertEquals(0, server.requestCount)
+        assertEquals(0, codec.sealed.size)
+    }
+
+    @Test
+    fun manifestFetchFailureSendsNothing() {
+        fixture.source.fail = true
+        fixture.failure("fetch")
+        assertEquals(0, server.requestCount)
+        assertEquals("not sealed", 0, codec.sealed.size)
+    }
+
+    @Test
+    fun verifierFailureSendsNothing() {
+        fixture.verifier.failVerify = true
+        assertEquals("E303", fixture.failingCode("verify"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun sealFailureSendsNothing() {
+        codec.sealFailure = EnvelopeIOException("E308", "test")
+        assertEquals("E308", fixture.failingCode("seal"))
+        codec.sealFailure = IllegalStateException("test")
+        assertFalse("no spec code", fixture.failure("seal, not IO") is EnvelopeIOException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun everySendIsSealedAgain() {
+        repeat(2) { server.enqueue(envelopeResponse()) }
+        val client = fixture.client()
+        val first = fixture.execute(client = client).apply { close() }
+        // A request taken from a response is the app's own one, not the sealed one.
+        fixture.execute(first.request, client).close()
+        assertEquals("sealed for each send", 2, codec.sealed.size)
+        assertTrue("same plaintext", codec.sealed[0].body.contentEquals(codec.sealed[1].body))
+        assertEquals("one manifest fetch", 1, fixture.source.fetches.get())
+    }
+
+    @Test
+    fun asyncFailureReachesOnFailure() {
+        val failure = IllegalStateException("test")
+        codec.sealFailure = failure
+        val result = CompletableFuture<IOException?>()
+        fixture.client().newCall(fixture.post()).enqueue(
+            object : Callback {
+                override fun onFailure(
+                    call: Call,
+                    e: IOException,
+                ) {
+                    result.complete(e)
+                }
+
+                override fun onResponse(
+                    call: Call,
+                    response: Response,
+                ) {
+                    response.close()
+                    result.complete(null)
+                }
+            },
+        )
+        assertSame("cause is kept", failure, result.get(5, TimeUnit.SECONDS)?.cause)
+    }
+}

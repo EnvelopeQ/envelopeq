@@ -1,11 +1,27 @@
 # envelopeq-okhttp
 
-OkHttp integration for Android (T3.3, #25). Work in progress: this module has the manifest
-fetch, cache and store of one service. The sealing interceptor, the client settings and the
-wiring to the Kotlin binding (T3.2, #24) come in later pull requests; until then nothing here
-is usable from an app.
+OkHttp integration for Android (T3.3, #25). Work in progress: this module has the sealing
+interceptor, the client settings, and the manifest fetch, cache and store of one service. Seal,
+open and manifest verification are seams that the tests fill with fakes. The wiring to the
+Kotlin binding (T3.2, #24) and the public entry point come later; until then nothing here is
+usable from an app.
 
 What is here:
+- `EnvelopeOkHttp.configure`: adds the interceptor to an `OkHttpClient.Builder` and turns off
+  redirects and connection retries (spec 1.4.4, 3.6.2). With retries off, OkHttp also does not
+  try the next IP address of a host when a connection fails; the app decides whether to call
+  again.
+- `EnvelopeInterceptor`: seals every request of the client and opens its response.
+  - It fails closed: without a usable manifest, or if sealing fails, nothing is sent. A request
+    without a body (GET, HEAD) fails too, because version 1 has no envelope for it (1.6). Use a
+    separate `OkHttpClient` for those requests.
+  - The response body is limited to `maxResponseSize` (16 777 216 bytes by default, E109). An
+    unencrypted error response is always a failure (E313).
+  - Response headers other than `EnvelopeQ-Content-Type` are not authenticated (4.5). Do not
+    follow or trust `Location`.
+  - Interceptors added before `configure` see the plaintext, those added after it the envelope.
+- `SendOnceGuard`: fails a second network attempt of a sealed request, also when the app turns
+  redirects or retries on again after `configure`.
 - `ManifestFetcher`: `GET` of the configured manifest URL, E301 above 65 536 bytes before the
   body is read whole (spec 2.3.3 step 1). It bypasses HTTP caches and takes at most 30 s.
   Version 1 defines no default manifest path (2.3.1).
