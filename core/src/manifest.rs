@@ -6,7 +6,7 @@ use core::fmt;
 use std::borrow::Cow;
 
 use crate::checks::SKEW;
-use crate::codec::{KEY_ID_LEN, Suite, put_lp};
+use crate::codec::{KEY_ID_LEN, Suite, VERSION, put_lp};
 use crate::crypto_sig::{SIG_LEN, Signer, verify_hybrid};
 use crate::error::{EnvelopeError, Result};
 
@@ -142,15 +142,21 @@ impl Manifest {
     }
 
     /// The key to seal to at `now` (2.3.4): of the usable keys the one with the greatest
-    /// `not_before`, and the first of them on a tie. `format_version` is the envelope version
-    /// the client seals with, [`VERSION`](crate::VERSION).
+    /// `not_before`, and the first of them on a tie.
     ///
     /// It first repeats steps 6 and 7 of 2.3.3, so call it before every seal and do not keep
     /// the key.
     ///
     /// Errors: E304 if the manifest is not valid at `now`, E306 if its lifetime is too long,
-    /// E308 if no key is usable. The request then fails; it is never sent without an envelope.
-    pub fn choose_key(&self, now: u64, format_version: u8) -> Result<&ManifestKey> {
+    /// E308 if no key is usable or the policy excludes [`VERSION`]. The request then fails; it
+    /// is never sent without an envelope.
+    pub fn choose_key(&self, now: u64) -> Result<&ManifestKey> {
+        self.choose_key_for(now, VERSION)
+    }
+
+    /// `format_version` is a parameter for the tests only: [`seal`](crate::seal) writes no other
+    /// version than [`VERSION`].
+    fn choose_key_for(&self, now: u64, format_version: u8) -> Result<&ManifestKey> {
         let issued_at = self.state.issued_at;
         check_time(issued_at, self.expires_at, &self.policy, now)?;
         if format_version < self.policy.min_version {
@@ -615,7 +621,7 @@ mod tests {
             };
             let payload = &body[..body.len() - SIG_LEN];
             assert!(m.state().payload == payload, "{id}: payload");
-            let key = match m.choose_key(now, version) {
+            let key = match m.choose_key_for(now, version) {
                 Err(e) => {
                     assert_eq!((e.code(), want), ("E308", "E308"), "{id}");
                     continue;
@@ -911,7 +917,7 @@ mod tests {
                     ..key(suite, 0)
                 });
             let m = with(|d| d.keys = keys.collect()).manifest();
-            m.choose_key(NOW, 1).map(|k| k.public_key[0])
+            m.choose_key(NOW).map(|k| k.public_key[0])
         };
         let none = Err(E::NoUsableKey);
         assert_eq!(keys(&[(XWING, NOW - 2), (XWING, NOW - 1)]), Ok(2));
@@ -927,7 +933,7 @@ mod tests {
     #[test]
     fn choose_key_bounds() {
         let none = Some(E::NoUsableKey);
-        let choose = |d: &Draft, now, version| d.manifest().choose_key(now, version).err();
+        let choose = |d: &Draft, now, version| d.manifest().choose_key_for(now, version).err();
         for (from, to, want) in [
             (NOW + 300, NOW + DAY, None),
             (NOW + 301, NOW + DAY, none),
@@ -939,6 +945,7 @@ mod tests {
         }
         let v2 = with(|d| d.min_version = 2);
         assert_eq!(choose(&v2, NOW, 1), none);
+        assert_eq!(v2.manifest().choose_key(NOW).err(), none);
         assert_eq!(choose(&v2, NOW, 2), None);
         // The floor's `min_version` holds when the manifest's is lower.
         assert_eq!(choose(&with(|d| d.min_version = 0), NOW, 0), none);
@@ -959,7 +966,7 @@ mod tests {
             (NOW - 301, late),
             (u64::MAX, late),
         ] {
-            assert_eq!(m.choose_key(now, 1).err(), want, "{now}");
+            assert_eq!(m.choose_key(now).err(), want, "{now}");
         }
     }
 

@@ -4,9 +4,10 @@
 //! [`BoundValues`], [`parse_response`], [`parse_meta`]), HPKE seal and open of a request
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
 //! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
-//! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key manifest
-//! ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
-//! cryptography comes in later modules.
+//! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key
+//! manifest ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]) and
+//! their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the cryptography comes in
+//! later modules.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a
