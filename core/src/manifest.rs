@@ -1,22 +1,100 @@
-//! The key manifest on the client (spec 2.3.3): steps 1 to 5 and 9.
-//!
-//! Not public until steps 6 to 8 (time, lifetime and rollback) are here (#15).
+//! The key manifest on the client: verification with the stored state (spec 2.3.3).
 
+use core::fmt;
+
+use crate::checks::SKEW;
 use crate::codec::{KEY_ID_LEN, Suite, put_lp};
 use crate::crypto_sig::{SIG_LEN, Signer, verify_hybrid};
 use crate::error::{EnvelopeError, Result};
 
 /// Largest manifest body a client accepts, in bytes (2.1).
-const MAX_MANIFEST: usize = 65_536;
+pub const MAX_MANIFEST: usize = 65_536;
 
 const MANIFEST_VERSION: u8 = 0x01;
 /// The label of `tbs` and the ML-DSA context string (2.3.2).
 const MANIFEST_LABEL: &[u8] = b"envelopeq manifest";
 const KEY_LABEL: &[u8] = b"envelopeq key";
 
-/// Verifies a manifest body with steps 1 to 5 and 9 of 2.3.3, in that order, and stops at the
-/// first failure. `signers` and `service` are the client's configuration.
-fn verify_manifest<'a>(body: &'a [u8], signers: &[Signer], service: &[u8]) -> Result<Payload<'a>> {
+/// The policy fields of 2.4.1 that verification needs. Key choice adds the others (#15).
+struct Policy {
+    max_lifetime: u32,
+}
+
+impl Policy {
+    /// The floor of 2.4.2 for format version 1.
+    const FLOOR: Self = Self {
+        max_lifetime: 2_592_000,
+    };
+}
+
+/// What the client stores for a service after it accepts a manifest (2.3.3). The core does no
+/// I/O: the caller keeps it across restarts and passes it to the next [`verify_manifest`].
+/// `Debug` prints the payload length only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ManifestState {
+    /// `serial` of the manifest.
+    pub serial: u64,
+    /// `issued_at` of the manifest, Unix seconds.
+    pub issued_at: u64,
+    /// The signed payload, without the signatures.
+    pub payload: Vec<u8>,
+}
+
+impl ManifestState {
+    /// Whether the signer of this state is one of `signers`. If not, the state counts as
+    /// absent, and 2.3.3 requires the caller to delete it, also when the new manifest then
+    /// fails: otherwise it would come back if that signer is configured again.
+    pub fn is_signer_configured(&self, signers: &[Signer]) -> bool {
+        self.payload
+            .get(1..17)
+            .is_some_and(|id| signers.iter().any(|s| s.id() == id))
+    }
+}
+
+impl fmt::Debug for ManifestState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ManifestState")
+            .field("serial", &self.serial)
+            .field("issued_at", &self.issued_at)
+            .field("payload_len", &self.payload.len())
+            .finish()
+    }
+}
+
+/// A manifest that passed [`verify_manifest`].
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    state: ManifestState,
+}
+
+impl Manifest {
+    /// The state to store for the service, in place of any older one.
+    pub fn state(&self) -> &ManifestState {
+        &self.state
+    }
+}
+
+/// Verifies a manifest body with steps 1 to 9 of 2.3.3, in that order, and stops at the first
+/// failure (E301 to E307, E309).
+///
+/// `signers` and `service` are the client's configuration, `now` is the time of its
+/// [`Clock`](crate::Clock) and `stored` the state of the last manifest it accepted for this
+/// service. On success the caller stores [`Manifest::state`]. The caller also stops reading a
+/// body above [`MAX_MANIFEST`] bytes; here it is E301.
+///
+/// ```
+/// use envelopeq_core::{EnvelopeError, verify_manifest};
+///
+/// let err = verify_manifest(b"", &[], b"api.example", 1_800_000_000, None).unwrap_err();
+/// assert_eq!(err, EnvelopeError::MalformedManifest);
+/// ```
+pub fn verify_manifest(
+    body: &[u8],
+    signers: &[Signer],
+    service: &[u8],
+    now: u64,
+    stored: Option<&ManifestState>,
+) -> Result<Manifest> {
     const BAD: EnvelopeError = EnvelopeError::MalformedManifest;
     // Step 1. The splits need at least `17 + SIG_LEN` bytes.
     if body.len() > MAX_MANIFEST {
@@ -37,16 +115,41 @@ fn verify_manifest<'a>(body: &'a [u8], signers: &[Signer], service: &[u8]) -> Re
     if !verify_hybrid(signer, &tbs, MANIFEST_LABEL, sigs) {
         return Err(EnvelopeError::ManifestSignature);
     }
-    check_payload(payload, service)
+    let stored = stored.filter(|s| s.is_signer_configured(signers));
+    check_payload(payload, service, now, stored)
 }
 
-/// Steps 4, 5 and 9 of 2.3.3, for a payload whose signatures verified.
-fn check_payload<'a>(payload: &'a [u8], service: &[u8]) -> Result<Payload<'a>> {
+/// Steps 4 to 9 of 2.3.3, for a payload whose signatures verified.
+fn check_payload(
+    payload: &[u8],
+    service: &[u8],
+    now: u64,
+    stored: Option<&ManifestState>,
+) -> Result<Manifest> {
     // Step 4.
     let p = Payload::parse(payload).ok_or(EnvelopeError::MalformedManifest)?;
     // Step 5.
     if p.service != service {
         return Err(EnvelopeError::WrongService);
+    }
+    // Step 6. `now` is not bounded, so the sum saturates; the times of `p` are below 2^63.
+    let latest = now.saturating_add(SKEW);
+    if p.issued_at > latest
+        || now > p.expires_at + SKEW
+        || stored.is_some_and(|s| latest < s.issued_at)
+    {
+        return Err(EnvelopeError::ManifestNotValidNow);
+    }
+    // Step 7, with the effective `max_lifetime` of 2.4.2.
+    let max_lifetime = p.policy.max_lifetime.min(Policy::FLOOR.max_lifetime);
+    if p.expires_at - p.issued_at > u64::from(max_lifetime) {
+        return Err(EnvelopeError::ManifestLifetime);
+    }
+    // Step 8.
+    if stored.is_some_and(|s| {
+        p.serial < s.serial || (p.serial == s.serial && payload != s.payload.as_slice())
+    }) {
+        return Err(EnvelopeError::ManifestRollback);
     }
     // Step 9.
     if p.keys
@@ -55,7 +158,13 @@ fn check_payload<'a>(payload: &'a [u8], service: &[u8]) -> Result<Payload<'a>> {
     {
         return Err(EnvelopeError::KeyIdMismatch);
     }
-    Ok(p)
+    Ok(Manifest {
+        state: ManifestState {
+            serial: p.serial,
+            issued_at: p.issued_at,
+            payload: payload.to_vec(),
+        },
+    })
 }
 
 /// `key_id` of 2.2. `service` is within the bounds of 2.3.1.
@@ -75,7 +184,7 @@ struct Payload<'a> {
     serial: u64,
     issued_at: u64,
     expires_at: u64,
-    max_lifetime: u32,
+    policy: Policy,
     keys: Vec<Key<'a>>,
 }
 
@@ -100,7 +209,9 @@ impl<'a> Payload<'a> {
         }
         // `min_version` and `max_envelope_size` have no bounds here.
         r.take::<5>()?;
-        let max_lifetime = u32::from_be_bytes(*r.take()?);
+        let policy = Policy {
+            max_lifetime: u32::from_be_bytes(*r.take()?),
+        };
         let mut keys: Vec<Key<'a>> = Vec::new();
         for _ in 0..r.count()? {
             let key_id = r.take()?;
@@ -125,7 +236,7 @@ impl<'a> Payload<'a> {
             serial,
             issued_at,
             expires_at,
-            max_lifetime,
+            policy,
             keys,
         })
     }
@@ -210,7 +321,7 @@ mod tests {
         list.as_array().unwrap().iter().map(signer).collect()
     }
 
-    /// A payload to change field by field. `check` runs steps 4, 5 and 9 on it, so it needs no
+    /// A payload to change field by field. `check` runs steps 4 to 9 on it, so it needs no
     /// signature.
     struct Draft {
         service: Vec<u8>,
@@ -277,14 +388,22 @@ mod tests {
             out
         }
 
-        /// The error of steps 4, 5 and 9, or `None` if they pass.
-        fn check(&self) -> Option<E> {
-            check_payload(&self.encode(), SERVICE).err()
+        /// The error of steps 4 to 9, or `None` if they pass.
+        fn check(&self, now: u64, stored: Option<&ManifestState>) -> Option<E> {
+            check_payload(&self.encode(), SERVICE, now, stored).err()
         }
     }
 
-    /// Runs every vector (5.5). Steps 6 to 8 (E304 to E306) and key choice (E308) are not here
-    /// yet: those manifests, like the ones with a `key_id`, must verify.
+    fn state(serial: u64, issued_at: u64, payload: Vec<u8>) -> ManifestState {
+        ManifestState {
+            serial,
+            issued_at,
+            payload,
+        }
+    }
+
+    /// Runs every vector (5.5). E308 is key choice (2.3.4), which is not here yet: those
+    /// manifests, like the ones with a `key_id`, must verify.
     #[test]
     fn manifest_vectors() {
         let file = file();
@@ -293,18 +412,27 @@ mod tests {
         let mut counts = BTreeMap::new();
         for v in file["vectors"].as_array().unwrap() {
             let id = v["id"].as_str().unwrap();
+            let stored = v["stored"].as_object().map(|s| {
+                state(
+                    s["serial"].as_u64().unwrap(),
+                    s["issued_at"].as_u64().unwrap(),
+                    hex(&s["payload"]),
+                )
+            });
             let body = hex(&v["manifest"]);
+            let now = v["now"].as_u64().unwrap();
             let want = match &v["expected"]["error"] {
                 Value::Null => "ok",
                 e => e.as_str().unwrap(),
             };
             *counts.entry(want).or_insert(0) += 1;
-            match verify_manifest(&body, &signers, service) {
+            match verify_manifest(&body, &signers, service, now, stored.as_ref()) {
                 Err(e) => assert_eq!(e.code(), want, "{id}"),
-                Ok(_) => assert!(
-                    matches!(want, "ok" | "E304" | "E305" | "E306" | "E308"),
-                    "{id}: verified, not {want}"
-                ),
+                Ok(m) => {
+                    assert!(matches!(want, "ok" | "E308"), "{id}: verified, not {want}");
+                    let payload = &body[..body.len() - SIG_LEN];
+                    assert!(m.state().payload == payload, "{id}: payload");
+                }
             }
         }
         let want = [
@@ -330,16 +458,16 @@ mod tests {
             let mut body = vec![0; len];
             body[0] = version;
             body[1..17].copy_from_slice(signer_id);
-            let e = verify_manifest(&body, &signers, SERVICE).err();
-            e.map(EnvelopeError::code)
+            let e = verify_manifest(&body, &signers, SERVICE, NOW, None).unwrap_err();
+            e.code()
         };
         let unknown = [0; 16];
-        assert_eq!(check(1, &unknown, MAX_MANIFEST), Some("E302"));
-        assert_eq!(check(1, &unknown, MAX_MANIFEST + 1), Some("E301"));
-        assert_eq!(check(1, &unknown, 17 + SIG_LEN), Some("E302"));
-        assert_eq!(check(1, &unknown, 17 + SIG_LEN - 1), Some("E301"));
-        assert_eq!(check(2, &unknown, MAX_MANIFEST), Some("E301"));
-        assert_eq!(check(1, signers[0].id(), 17 + SIG_LEN), Some("E303"));
+        assert_eq!(check(1, &unknown, MAX_MANIFEST), "E302");
+        assert_eq!(check(1, &unknown, MAX_MANIFEST + 1), "E301");
+        assert_eq!(check(1, &unknown, 17 + SIG_LEN), "E302");
+        assert_eq!(check(1, &unknown, 17 + SIG_LEN - 1), "E301");
+        assert_eq!(check(2, &unknown, MAX_MANIFEST), "E301");
+        assert_eq!(check(1, signers[0].id(), 17 + SIG_LEN), "E303");
     }
 
     #[test]
@@ -374,30 +502,31 @@ mod tests {
                 Some(E::WrongService),
             ),
         ] {
-            assert_eq!(d.check(), want, "{name}");
+            assert_eq!(d.check(NOW, None), want, "{name}");
         }
         let payload = with(|_| ()).encode();
         for len in 17..payload.len() {
-            let got = check_payload(&payload[..len], SERVICE).err();
+            let got = check_payload(&payload[..len], SERVICE, NOW, None).err();
             assert_eq!(got, bad, "{len} bytes");
         }
         let longer = [payload.as_slice(), &[0]].concat();
-        assert_eq!(check_payload(&longer, SERVICE).err(), bad);
+        assert_eq!(check_payload(&longer, SERVICE, NOW, None).err(), bad);
     }
 
     #[test]
     fn step_4_times_are_in_order_and_below_2_63() {
         let bad = Some(E::MalformedManifest);
+        // The largest time parses and `+ SKEW` does not overflow, so a later step fails.
         for (issued, expires, want) in [
-            (NOW, MAX_TIME, None),
+            (NOW, MAX_TIME, Some(E::ManifestLifetime)),
             (NOW, MAX_TIME + 1, bad),
-            (MAX_TIME - 1, MAX_TIME, None),
+            (MAX_TIME - 1, MAX_TIME, Some(E::ManifestNotValidNow)),
             (MAX_TIME + 1, MAX_TIME + 2, bad),
             (NOW, NOW, bad),
             (NOW, NOW - 1, bad),
         ] {
             let d = with(|d| (d.issued_at, d.expires_at) = (issued, expires));
-            assert_eq!(d.check(), want, "{issued} {expires}");
+            assert_eq!(d.check(NOW, None), want, "{issued} {expires}");
         }
         for (from, to, want) in [
             (MAX_TIME - 1, MAX_TIME, None),
@@ -407,7 +536,58 @@ mod tests {
             (NOW, NOW - 1, bad),
         ] {
             let d = with(|d| (d.keys[0].not_before, d.keys[0].not_after) = (from, to));
-            assert_eq!(d.check(), want, "key {from} {to}");
+            assert_eq!(d.check(NOW, None), want, "key {from} {to}");
+        }
+    }
+
+    #[test]
+    fn step_6_bounds() {
+        let late = Some(E::ManifestNotValidNow);
+        let d = with(|_| ());
+        for (now, want) in [
+            (NOW + DAY + 300, None),
+            (NOW + DAY + 301, late),
+            (NOW - 300, None),
+            (NOW - 301, late),
+            (u64::MAX, late),
+        ] {
+            assert_eq!(d.check(now, None), want, "{now}");
+        }
+        // A clock set back behind the stored manifest.
+        for (issued_at, want) in [(NOW + 300, None), (NOW + 301, late)] {
+            let stored = state(6, issued_at, Vec::new());
+            assert_eq!(d.check(NOW, Some(&stored)), want, "stored {issued_at}");
+        }
+    }
+
+    #[test]
+    fn step_7_uses_the_lower_max_lifetime() {
+        let long = Some(E::ManifestLifetime);
+        for (own, lifetime, want) in [
+            (u32::MAX, 30 * DAY, None),
+            (u32::MAX, 30 * DAY + 1, long),
+            (3600, 3600, None),
+            (3600, 3601, long),
+            (0, 1, long),
+        ] {
+            let d = with(|d| (d.max_lifetime, d.expires_at) = (own, NOW + lifetime));
+            assert_eq!(d.check(NOW, None), want, "{own} {lifetime}");
+        }
+    }
+
+    #[test]
+    fn step_8_compares_serial_and_payload() {
+        let d = with(|_| ());
+        let other = with(|d| d.expires_at += 1).encode();
+        let back = Some(E::ManifestRollback);
+        for (serial, payload, want) in [
+            (6, other.clone(), None),
+            (7, d.encode(), None),
+            (7, other, back),
+            (8, d.encode(), back),
+        ] {
+            let stored = state(serial, NOW, payload);
+            assert_eq!(d.check(NOW, Some(&stored)), want, "stored {serial}");
         }
     }
 
@@ -415,27 +595,58 @@ mod tests {
     fn step_9_checks_every_key() {
         // The second key has a suite that is not in 1.2; its `key_id` is checked too.
         let mut d = with(|d| d.keys.push(key(OTHER, 9)));
-        assert_eq!(d.check(), None);
+        assert_eq!(d.check(NOW, None), None);
         d.keys[1].id = Some([3; 16]);
-        assert_eq!(d.check(), Some(E::KeyIdMismatch));
+        assert_eq!(d.check(NOW, None), Some(E::KeyIdMismatch));
     }
 
     #[test]
-    fn steps_4_5_and_9_run_in_order() {
+    fn steps_4_to_9_run_in_order() {
         // Each change makes an earlier step fail too, so the error moves to that step.
+        let stored = state(8, NOW, Vec::new());
         let mut d = with(|d| d.keys[0].id = Some([3; 16]));
-        assert_eq!(d.check(), Some(E::KeyIdMismatch));
+        assert_eq!(d.check(NOW, None), Some(E::KeyIdMismatch));
+        assert_eq!(d.check(NOW, Some(&stored)), Some(E::ManifestRollback));
+        d.max_lifetime = 1;
+        assert_eq!(d.check(NOW, Some(&stored)), Some(E::ManifestLifetime));
+        assert_eq!(d.check(0, Some(&stored)), Some(E::ManifestNotValidNow));
         d.service.push(b'x');
-        assert_eq!(d.check(), Some(E::WrongService));
+        assert_eq!(d.check(0, Some(&stored)), Some(E::WrongService));
         d.keys.clear();
-        assert_eq!(d.check(), Some(E::MalformedManifest));
+        assert_eq!(d.check(0, Some(&stored)), Some(E::MalformedManifest));
     }
 
     #[test]
-    fn the_fields_are_read_in_order() {
-        let payload = with(|d| d.max_lifetime = 3600).encode();
-        let p = check_payload(&payload, SERVICE).ok().unwrap();
-        assert_eq!((p.serial, p.max_lifetime), (7, 3600));
-        assert_eq!((p.issued_at, p.expires_at), (NOW, NOW + DAY));
+    fn state_of_a_removed_signer_counts_as_absent() {
+        let file = file();
+        let configured = signers(&file["signers"]);
+        let removed = signers(&file["other_signers"]);
+        let all = file["vectors"].as_array().unwrap();
+        let ok = hex(&all.iter().find(|v| v["id"] == "manifest-ok").unwrap()["manifest"]);
+        let verify = |body: &[u8], stored: &ManifestState| {
+            verify_manifest(body, &configured, SERVICE, NOW, Some(stored)).err()
+        };
+        let by = |s: &Signer| state(u64::MAX, NOW, [&[1], s.id().as_slice()].concat());
+
+        let old = by(&removed[0]);
+        assert_eq!(verify(&ok, &old), None);
+        // Also when the new manifest fails, the caller learns that it must delete the state.
+        assert_eq!(verify(&ok[1..], &old), Some(E::MalformedManifest));
+        assert!(!old.is_signer_configured(&configured));
+
+        let mut current = by(&configured[0]);
+        assert!(current.is_signer_configured(&configured));
+        assert_eq!(verify(&ok, &current), Some(E::ManifestRollback));
+        current.payload.pop();
+        assert!(!current.is_signer_configured(&configured));
+        assert_eq!(verify(&ok, &current), None);
+    }
+
+    #[test]
+    fn the_new_state_is_returned_and_debug_is_short() {
+        let payload = with(|_| ()).encode();
+        let m = check_payload(&payload, SERVICE, NOW, None).unwrap();
+        assert!(*m.state() == state(7, NOW, payload));
+        assert!(format!("{m:?}").len() < 150);
     }
 }

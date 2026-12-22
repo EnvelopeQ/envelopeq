@@ -64,6 +64,16 @@ pub enum EnvelopeError {
     /// E303: a manifest signature does not verify.
     #[error("manifest signature does not verify")]
     ManifestSignature,
+    /// E304: the manifest is not yet valid, or it has expired.
+    #[error("manifest is not valid now")]
+    ManifestNotValidNow,
+    /// E305: the manifest has a lower `serial` than the stored one, or the same `serial` and
+    /// another payload.
+    #[error("manifest is older than the accepted one")]
+    ManifestRollback,
+    /// E306: the manifest lifetime is above the effective `max_lifetime`.
+    #[error("manifest lifetime is too long")]
+    ManifestLifetime,
     /// E307: a `key_id` in the manifest does not match its key.
     #[error("key ID does not match its key")]
     KeyIdMismatch,
@@ -92,7 +102,7 @@ pub enum EnvelopeError {
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 28] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -110,6 +120,9 @@ impl EnvelopeError {
         Self::MalformedManifest,
         Self::UnknownSigner,
         Self::ManifestSignature,
+        Self::ManifestNotValidNow,
+        Self::ManifestRollback,
+        Self::ManifestLifetime,
         Self::KeyIdMismatch,
         Self::WrongService,
         Self::UnencryptedErrorResponse,
@@ -140,6 +153,9 @@ impl EnvelopeError {
             Self::MalformedManifest => "E301",
             Self::UnknownSigner => "E302",
             Self::ManifestSignature => "E303",
+            Self::ManifestNotValidNow => "E304",
+            Self::ManifestRollback => "E305",
+            Self::ManifestLifetime => "E306",
             Self::KeyIdMismatch => "E307",
             Self::WrongService => "E309",
             Self::UnencryptedErrorResponse => "E313",
