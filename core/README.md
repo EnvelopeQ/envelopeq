@@ -47,6 +47,16 @@ policy, device signatures.
 [docs/conformance.md](../docs/conformance.md). A PR that implements a pending check also
 lowers its count in `scripts/lib/conformance.mjs`.
 
+## Benchmark
+
+`benches/envelope.rs` prints the median and the slowest time of `seal`, `open`,
+`seal_response` and `open_response` for bodies of 1 KiB, 64 KiB and the largest that fits in
+an envelope:
+
+    cargo bench -p envelopeq-core --bench envelope
+
+There is no threshold and CI only compiles it. Compare numbers only from the same idle machine.
+
 ## Fuzzing
 
 `core/fuzz/` is a cargo-fuzz crate outside the Rust workspace (it needs nightly). One target,
