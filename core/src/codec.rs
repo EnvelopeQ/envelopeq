@@ -61,6 +61,13 @@ impl Suite {
         }
     }
 
+    /// `Npk`: length of the KEM public key.
+    pub const fn npk(self) -> usize {
+        match self {
+            Self::XWingSha256Aes256Gcm => 1216,
+        }
+    }
+
     /// `Nenc`: length of the encapsulated key.
     pub const fn nenc(self) -> usize {
         match self {
@@ -333,7 +340,7 @@ pub fn parse_meta(plaintext: &[u8]) -> Result<(Meta<'_>, &[u8])> {
 }
 
 /// Appends `lp(x)`. Callers check the bounds first, so the length fits in two bytes.
-fn put_lp(out: &mut Vec<u8>, x: &[u8]) {
+pub(crate) fn put_lp(out: &mut Vec<u8>, x: &[u8]) {
     debug_assert!(u16::try_from(x.len()).is_ok(), "lp over 65535 bytes");
     out.extend_from_slice(&(x.len() as u16).to_be_bytes());
     out.extend_from_slice(x);
@@ -619,6 +626,11 @@ mod tests {
             (E::ResponseOpenFailed, "E202"),
             (E::InvalidPublicKey, "E203"),
             (E::RandomnessFailed, "E204"),
+            (E::MalformedManifest, "E301"),
+            (E::UnknownSigner, "E302"),
+            (E::ManifestSignature, "E303"),
+            (E::KeyIdMismatch, "E307"),
+            (E::WrongService, "E309"),
             (E::UnencryptedErrorResponse, "E313"),
             (E::MalformedMeta, "E401"),
             (E::ClockSkew, "E402"),

@@ -55,6 +55,21 @@ pub enum EnvelopeError {
     /// E204: the secure random source failed.
     #[error("secure random source failed")]
     RandomnessFailed,
+    /// E301: the manifest is malformed: its size, version or layout.
+    #[error("manifest is malformed")]
+    MalformedManifest,
+    /// E302: the manifest signer is not a configured signer.
+    #[error("manifest signer is not configured")]
+    UnknownSigner,
+    /// E303: a manifest signature does not verify.
+    #[error("manifest signature does not verify")]
+    ManifestSignature,
+    /// E307: a `key_id` in the manifest does not match its key.
+    #[error("key ID does not match its key")]
+    KeyIdMismatch,
+    /// E309: the manifest is for another service than the configured one.
+    #[error("manifest is for another service")]
+    WrongService,
     /// E313: the server sent an unencrypted error response (`application/problem+json`, 2.6).
     #[error("server sent an unencrypted error response")]
     UnencryptedErrorResponse,
@@ -77,7 +92,7 @@ pub enum EnvelopeError {
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 25] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -92,6 +107,11 @@ impl EnvelopeError {
         Self::ResponseOpenFailed,
         Self::InvalidPublicKey,
         Self::RandomnessFailed,
+        Self::MalformedManifest,
+        Self::UnknownSigner,
+        Self::ManifestSignature,
+        Self::KeyIdMismatch,
+        Self::WrongService,
         Self::UnencryptedErrorResponse,
         Self::MalformedMeta,
         Self::ClockSkew,
@@ -117,6 +137,11 @@ impl EnvelopeError {
             Self::ResponseOpenFailed => "E202",
             Self::InvalidPublicKey => "E203",
             Self::RandomnessFailed => "E204",
+            Self::MalformedManifest => "E301",
+            Self::UnknownSigner => "E302",
+            Self::ManifestSignature => "E303",
+            Self::KeyIdMismatch => "E307",
+            Self::WrongService => "E309",
             Self::UnencryptedErrorResponse => "E313",
             Self::MalformedMeta => "E401",
             Self::ClockSkew => "E402",

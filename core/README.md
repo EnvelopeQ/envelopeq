@@ -24,6 +24,9 @@ policy, device signatures.
 - `crypto_sig`: the keys of a manifest signer with their `signer_id`
   (`spec/02-manifest-policy.md` 2.2), and the check of an ECDSA P-256 and ML-DSA-65 signature
   pair (2.3.2). A bad signer key is a `ConfigError`.
+- `manifest`: the client checks of `spec/02-manifest-policy.md` 2.3.3, so far steps 1 to 5
+  (size, signer, signatures, layout, service) and 9 (`key_id`): E301 to E303, E307, E309. Not
+  public until steps 6 to 8 (time, lifetime, rollback) are in (#15).
 - `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
   with the contract an implementation keeps.
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required

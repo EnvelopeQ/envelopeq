@@ -66,10 +66,6 @@ impl fmt::Debug for Signer {
 /// True only if both signatures of `sigs` (`sig_ecdsa || sig_mldsa`) verify over `tbs` with
 /// the keys of `signer` (2.3.2). `mldsa_ctx` is the ML-DSA context string. libcrux rejects an
 /// `r` or `s` outside `[1, n - 1]`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by verify_manifest, T2.4 PR 2 (#15)")
-)]
 pub(crate) fn verify_hybrid(
     signer: &Signer,
     tbs: &[u8],
