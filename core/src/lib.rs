@@ -4,8 +4,8 @@
 //! [`BoundValues`], [`parse_response`], [`parse_meta`]), HPKE seal and open of a request
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
 //! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
-//! [`ReplayGuard`]) and their errors ([`EnvelopeError`]); the rest of the cryptography comes in
-//! later modules.
+//! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]) and their errors
+//! ([`EnvelopeError`], [`ConfigError`]); the rest of the cryptography comes in later modules.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a
@@ -16,6 +16,7 @@
 mod checks;
 mod codec;
 mod crypto;
+mod crypto_sig;
 mod error;
 mod interfaces;
 
@@ -26,7 +27,8 @@ pub use codec::{
     response_aad,
 };
 pub use crypto::{RequestContext, Response, open, open_response, seal, seal_response};
-pub use error::{EnvelopeError, Result};
+pub use crypto_sig::Signer;
+pub use error::{ConfigError, EnvelopeError, Result};
 pub use interfaces::{Clock, Insert, Partition, ReplayGuard};
 pub use rand::{TryCryptoRng, TryRng};
 

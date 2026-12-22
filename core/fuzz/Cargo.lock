@@ -142,6 +142,9 @@ dependencies = [
  "hpke-rs",
  "hpke-rs-crypto",
  "hpke-rs-libcrux",
+ "libcrux-ecdsa",
+ "libcrux-ml-dsa",
+ "libcrux-sha2",
  "rand",
  "thiserror",
  "zeroize",
@@ -412,6 +415,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libcrux-ecdsa"
+version = "0.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3af5b5f805000fda917050e58b09822db569b778c95fd7eb22cb28bd5b8f2e25"
+dependencies = [
+ "libcrux-p256",
+ "libcrux-secrets",
+ "libcrux-sha2",
+]
+
+[[package]]
 name = "libcrux-hacl-rs"
 version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -487,6 +501,21 @@ checksum = "2afdd4da30d6e23f76bd6f3ad61be5c773720349eef3e791f8b79cfea3fe1436"
 dependencies = [
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "libcrux-ml-dsa"
+version = "0.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa"
+dependencies = [
+ "core-models",
+ "hax-lib 0.4.2",
+ "libcrux-intrinsics",
+ "libcrux-macros",
+ "libcrux-platform",
+ "libcrux-secrets",
+ "libcrux-sha3",
 ]
 
 [[package]]
