@@ -5,6 +5,8 @@
 
 use core::fmt;
 
+use rand::TryCryptoRng;
+
 use crate::error::{EnvelopeError, Result};
 
 /// Envelope format version (1.3.1).
@@ -289,6 +291,14 @@ impl Meta<'_> {
     }
 }
 
+/// A fresh `request_id` for one envelope (3.2): 16 bytes from `rng`, or E204 if it fails.
+pub fn fresh_request_id<R: TryCryptoRng + ?Sized>(rng: &mut R) -> Result<[u8; 16]> {
+    let mut id = [0; 16];
+    rng.try_fill_bytes(&mut id)
+        .map_err(|_| EnvelopeError::RandomnessFailed)?;
+    Ok(id)
+}
+
 /// Splits a request plaintext into `meta` and the body with the rules of 3.5 step 1 (E401).
 pub fn parse_meta(plaintext: &[u8]) -> Result<(Meta<'_>, &[u8])> {
     const BAD: EnvelopeError = EnvelopeError::MalformedMeta;
@@ -530,6 +540,40 @@ mod tests {
         }
     }
 
+    /// Hands out 0, 1, 2, ... and fails after `left` bytes.
+    struct Counting {
+        next: u8,
+        left: usize,
+    }
+
+    impl rand::TryRng for Counting {
+        type Error = EnvelopeError;
+        fn try_next_u32(&mut self) -> Result<u32> {
+            unreachable!("only bytes are drawn")
+        }
+        fn try_next_u64(&mut self) -> Result<u64> {
+            unreachable!("only bytes are drawn")
+        }
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<()> {
+            self.left = self.left.checked_sub(dst.len()).ok_or(E::OpenFailed)?;
+            for b in dst {
+                *b = self.next;
+                self.next += 1;
+            }
+            Ok(())
+        }
+    }
+    impl TryCryptoRng for Counting {}
+
+    #[test]
+    fn fresh_request_id_draws_16_new_bytes_or_is_e204() {
+        let mut rng = Counting { next: 0, left: 32 };
+        let first: [u8; 16] = core::array::from_fn(|i| i as u8);
+        assert!(fresh_request_id(&mut rng).unwrap() == first);
+        assert!(fresh_request_id(&mut rng).unwrap() == first.map(|b| b + 16));
+        assert_eq!(fresh_request_id(&mut rng).unwrap_err(), E::RandomnessFailed);
+    }
+
     #[test]
     fn suite_ids_round_trip() {
         // Every variant: the methods match on `self`, so a new variant must be listed here.
@@ -577,6 +621,10 @@ mod tests {
             (E::RandomnessFailed, "E204"),
             (E::UnencryptedErrorResponse, "E313"),
             (E::MalformedMeta, "E401"),
+            (E::ClockSkew, "E402"),
+            (E::Replay, "E403"),
+            (E::SignatureRequired, "E406"),
+            (E::ReplayGuardUnavailable, "E407"),
         ];
         assert_eq!(want.len(), E::ALL.len());
         for (e, code) in want {

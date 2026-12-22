@@ -3,18 +3,36 @@
 //! The format is defined in `spec/`. So far the core has the envelope codec ([`parse_request`],
 //! [`BoundValues`], [`parse_response`], [`parse_meta`]), HPKE seal and open of a request
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
-//! [`open_response`], [`Response`]) and their errors ([`EnvelopeError`]); the rest of the
-//! cryptography comes in later modules.
+//! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
+//! [`ReplayGuard`]) and their errors ([`EnvelopeError`]); the rest of the cryptography comes in
+//! later modules.
+//!
+//! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
+//! bindings implement the same trait. That makes `rand` part of this crate's public API: a
+//! major `rand` update is a breaking change of this crate.
 
 #![forbid(unsafe_code)]
 
+mod checks;
 mod codec;
 mod crypto;
 mod error;
+mod interfaces;
 
+pub use checks::SKEW;
 pub use codec::{
     BoundValues, Device, HDR_LEN, KEY_ID_LEN, MAX_ENVELOPE_SIZE, Meta, RequestParts, Suite,
-    VERSION, encode_header, info, parse_meta, parse_request, parse_response, response_aad,
+    VERSION, encode_header, fresh_request_id, info, parse_meta, parse_request, parse_response,
+    response_aad,
 };
 pub use crypto::{RequestContext, Response, open, open_response, seal, seal_response};
 pub use error::{EnvelopeError, Result};
+pub use interfaces::{Clock, Insert, Partition, ReplayGuard};
+pub use rand::{TryCryptoRng, TryRng};
+
+/// Not API: no semver promise. The checks of 3.5 for the vector runner in `tests/`; it goes
+/// away when `ServerContext` (T3.1, #23) is built on them.
+#[doc(hidden)]
+pub mod __vector_tests {
+    pub use crate::checks::{DeviceSignatures, check_meta, record_request};
+}
