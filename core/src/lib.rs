@@ -19,6 +19,11 @@ mod crypto;
 mod crypto_sig;
 mod error;
 mod interfaces;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "public with steps 6 to 8 of 2.3.3, T2.4 (#15)")
+)]
+mod manifest;
 
 pub use checks::SKEW;
 pub use codec::{
