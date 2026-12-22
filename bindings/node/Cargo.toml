@@ -1,0 +1,26 @@
+[package]
+name = "envelopeq-node"
+version = "0.0.0"
+description = "Node.js addon for EnvelopeQ (napi-rs)."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# The API follow-up of T3.4 needs its own table with `unsafe_code = "deny"`: the expansion
+# of `#[napi]` contains `#[allow(unsafe_code)]`, which `forbid` rejects.
+[lints]
+workspace = true
+
+[dependencies]
+envelopeq-core = { path = "../../core", version = "0.0.0" }
+# napi8: Node-API 8, in every supported Node. dyn-symbols: the Node-API symbols are looked
+# up at load time, so `cargo test --workspace` links on every OS.
+napi = { version = "3.18.0", default-features = false, features = ["dyn-symbols", "napi8"] }
+napi-derive = "3.9.0"
+
+[build-dependencies]
+napi-build = "2.8.0"

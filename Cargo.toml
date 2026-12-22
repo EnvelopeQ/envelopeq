@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "tools/vectorgen"]
+members = ["core", "bindings/node", "tools/vectorgen"]
 resolver = "3"
 
 [workspace.package]
@@ -7,7 +7,8 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/envelopeq/envelopeq"
 
-# ffi/ (UniFFI) will need unsafe and must not inherit this; core/ also has #![forbid].
+# ffi/ (UniFFI) and the API of bindings/node (napi-rs) will need unsafe and must not inherit
+# this; core/ also has #![forbid].
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

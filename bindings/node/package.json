@@ -1,0 +1,49 @@
+{
+  "name": "@envelopeq/node",
+  "version": "0.0.0",
+  "private": true,
+  "description": "EnvelopeQ for Node.js: hybrid post-quantum envelope encryption",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/envelopeq/envelopeq.git",
+    "directory": "bindings/node"
+  },
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.mjs",
+    "index.d.ts"
+  ],
+  "napi": {
+    "binaryName": "envelopeq",
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --platform --release --no-js --no-root-dts",
+    "test": "node --test \"test/*.test.*\"",
+    "lint": "biome ci --error-on-warnings"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@napi-rs/cli": "3.13.0"
+  }
+}
