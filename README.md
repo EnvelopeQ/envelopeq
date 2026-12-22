@@ -16,7 +16,7 @@ spec + test-vectors      source of truth: envelope format, manifest, policy, err
 core/                    Rust, pure functions over bytes, no I/O
 ffi/                     UniFFI facade: bytes and simple types in and out
 bindings/<lang>/         idiomatic thin wrapper per language
-bindings/<lang>/integrations/   OkHttp, URLSession, Dio, Express/Fastify, ASP.NET Core, Spring, net/http, fetch
+integrations/            OkHttp, URLSession, Dio, Express/Fastify, ASP.NET Core, Spring, net/http, fetch
 examples/, testbed/      demo and test apps, test servers, gateway
 ```
 
@@ -27,7 +27,8 @@ examples/, testbed/      demo and test apps, test servers, gateway
 | `spec/`, `test-vectors/` | Specification and JSON conformance vectors (from milestone M1) |
 | `core/` | Rust core |
 | `ffi/` | UniFFI facade |
-| `bindings/` | Per-language packages and HTTP integrations |
+| `bindings/` | Per-language packages |
+| `integrations/` | HTTP client and server integrations on top of the bindings |
 | `examples/` | Small usage examples, built in CI |
 | `testbed/` | End-to-end test servers, client apps and gateway (Docker) |
 | `docs/` | Conventions and architecture decision records |
