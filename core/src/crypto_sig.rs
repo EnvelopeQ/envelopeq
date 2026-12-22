@@ -89,7 +89,8 @@ pub(crate) fn verify_hybrid(
     .is_ok();
     let mldsa_ok =
         ml_dsa_65::verify(&signer.mldsa, tbs, mldsa_ctx, &MLDSA65Signature::new(mldsa)).is_ok();
-    // Both always run: the timing must not tell which one failed (3.5, device signatures).
+    // Both always run, so the time does not show whether the other one verified. libcrux still
+    // returns early on a malformed signature; T2.7 (#18) checks that against 3.5.
     ecdsa_ok & mldsa_ok
 }
 
