@@ -4,8 +4,9 @@
 //! [`BoundValues`], [`parse_response`], [`parse_meta`]), HPKE seal and open of a request
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
 //! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
-//! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]) and their errors
-//! ([`EnvelopeError`], [`ConfigError`]); the rest of the cryptography comes in later modules.
+//! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key manifest
+//! ([`verify_manifest`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
+//! cryptography comes in later modules.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a
@@ -19,10 +20,6 @@ mod crypto;
 mod crypto_sig;
 mod error;
 mod interfaces;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "public with steps 6 to 8 of 2.3.3, T2.4 (#15)")
-)]
 mod manifest;
 
 pub use checks::SKEW;
@@ -35,6 +32,7 @@ pub use crypto::{RequestContext, Response, open, open_response, seal, seal_respo
 pub use crypto_sig::Signer;
 pub use error::{ConfigError, EnvelopeError, Result};
 pub use interfaces::{Clock, Insert, Partition, ReplayGuard};
+pub use manifest::{MAX_MANIFEST, Manifest, ManifestState, verify_manifest};
 pub use rand::{TryCryptoRng, TryRng};
 
 /// Not API: no semver promise. The checks of 3.5 for the vector runner in `tests/`; it goes
