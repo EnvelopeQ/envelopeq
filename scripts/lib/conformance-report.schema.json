@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EnvelopeQ conformance report, version 1",
+  "description": "What a conformance runner writes. Described in docs/conformance.md. No free text on purpose: keys, plaintexts and envelopes have no place in a report.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_version", "vectors", "implementation", "results"],
+  "properties": {
+    "report_version": { "const": 1 },
+    "vectors": { "const": "v1" },
+    "implementation": { "type": "string", "pattern": "^[a-z]{1,16}$" },
+    "results": { "type": "array", "items": { "$ref": "#/$defs/result" } }
+  },
+  "$defs": {
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group", "id", "check", "result"],
+      "properties": {
+        "group": { "enum": ["request", "response", "manifest"] },
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "check": { "enum": ["open", "seal", "encrypted_error", "unencrypted_error", "verify"] },
+        "result": { "enum": ["pass", "fail", "not_implemented"] },
+        "got": {
+          "description": "For fail: ok, or the error code the implementation returned.",
+          "type": "string",
+          "pattern": "^(ok|E[1-4][0-9]{2})$"
+        },
+        "field": {
+          "description": "For fail: the first part of the result that differs.",
+          "enum": [
+            "plaintext", "body", "device_id", "status", "problem",
+            "server_code", "authenticated", "offset", "key_id", "policy"
+          ]
+        },
+        "issue": {
+          "description": "For not_implemented: the GitHub issue that adds the code.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "result": { "const": "fail" } } },
+          "then": { "required": ["got"] },
+          "else": { "properties": { "got": false, "field": false } }
+        },
+        {
+          "if": { "properties": { "result": { "const": "not_implemented" } } },
+          "then": { "required": ["issue"] },
+          "else": { "properties": { "issue": false } }
+        }
+      ]
+    }
+  }
+}

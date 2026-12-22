@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Runs the test vectors against one implementation and checks its report (docs/conformance.md).
+// Exit 0: PASS, or INCOMPLETE without --complete. Exit 1: FAIL. Exit 2: usage, language table or I/O error.
+// Usage: scripts/conformance <language> [--complete]
+const USAGE = "usage: scripts/conformance <language> [--complete]";
+
+function fail(message) {
+  console.error(`conformance: ${message}`);
+  process.exit(2);
+}
+
+// Loaded here, not with a static import, so a missing `npm ci` is exit 2 and not exit 1.
+let lib;
+try {
+  lib = await import("./lib/conformance.mjs");
+} catch (err) {
+  if (err?.code === "ERR_MODULE_NOT_FOUND" && /'ajv'/.test(err.message)) {
+    fail("dependencies missing: run npm ci --prefix scripts");
+  }
+  fail(`cannot load scripts/lib/conformance.mjs (${err?.code ?? err?.message ?? err})`);
+}
+
+const args = process.argv.slice(2);
+if (args.includes("-h") || args.includes("--help")) {
+  console.log(USAGE);
+  process.exit(0);
+}
+const names = args.filter((a) => a !== "--complete");
+const known = `known languages: ${Object.keys(lib.LANGUAGES).join(", ") || "none yet"}`;
+if (names.length !== 1) fail(`${USAGE}\n${known}`);
+const [name] = names;
+if (!Object.hasOwn(lib.LANGUAGES, name)) fail(`unknown language ${name}\n${known}`);
+
+let vectors;
+try {
+  vectors = lib.loadVectors();
+} catch (err) {
+  fail(`cannot read test-vectors/v1 (${err?.code ?? err?.message ?? err})`);
+}
+const complete = args.includes("--complete");
+try {
+  process.exitCode = lib.runLanguage({ name, entry: lib.LANGUAGES[name], vectors, complete });
+} catch (err) {
+  fail(`${err?.message ?? err}`); // a mistake in the language table, or no temporary directory
+}

@@ -119,7 +119,8 @@ features:
       - "integrations/README.md"
 
   - id: F02-tooling
-    description: Repository scripts and this impact map
+    description: Repository scripts, conformance checker and this impact map
+    depends_on: [F11-vectors]
     paths:
       - "scripts/**"
       - "impact-map.yml"
