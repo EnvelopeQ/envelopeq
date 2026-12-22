@@ -103,6 +103,7 @@ mistake in the language table or an I/O error is exit code 2.
      Only the counts are compared, so do not swap one pending vector for another. Remove an
      item when its count reaches 0: an item needs a count of at least 1.
 3. Run `scripts/conformance <language>` in the CI job of that language, through `run` in
-   `impact-map.yml`.
+   `impact-map.yml`. The `paths` of that job must include `test-vectors/**`. Otherwise a new
+   vector skips the job, and the failure shows only in a later PR.
 4. Break one expected value in a local copy of a vector, and check that the runner reports a
    `fail` with that vector's ID. The committed vectors never change.
