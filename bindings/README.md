@@ -1,8 +1,7 @@
 # bindings
 
 One directory per language, each an idiomatic thin layer over `ffi/` (types, errors,
-async in the style of the language). HTTP integrations live in
-`bindings/<lang>/integrations/`.
+async in the style of the language). HTTP integrations live in `integrations/`.
 
 | Directory | Package | Integrations |
 | --- | --- | --- |

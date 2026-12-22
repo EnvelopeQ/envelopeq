@@ -1,0 +1,34 @@
+package dev.envelopeq.okhttp
+
+/** Largest manifest the client accepts, in bytes (spec 2.1, `MAX_MANIFEST`). */
+internal const val MAX_MANIFEST: Int = 65_536
+
+/** Default largest response body the client reads, in bytes (1.4.4 step 3). */
+internal const val DEFAULT_MAX_RESPONSE_SIZE: Long = 16_777_216
+
+/**
+ * Least time between two manifest fetches that are not needed to seal at all: after server
+ * code E310 (2.6.2 rule 3) and for a refresh before expiry (2.3.4). Counted from the last
+ * fetch attempt.
+ */
+internal const val REFETCH_INTERVAL_SECONDS: Long = 60
+
+/** Longest time one manifest fetch may take, from connect to the last body byte. */
+internal const val MAX_FETCH_MILLIS: Long = 30_000
+
+/** Bounds of the refresh margin, in seconds (see [refreshMargin]). */
+internal const val MIN_REFRESH_MARGIN_SECONDS: Long = 60
+internal const val MAX_REFRESH_MARGIN_SECONDS: Long = 3_600
+
+private const val REFRESH_MARGIN_DIVISOR: Long = 10
+
+/**
+ * How long before `expiresAt` the cache fetches a new manifest (2.3.4, "SHOULD fetch a new
+ * manifest before the cached one expires"): 10% of the lifetime, at least 60 s, at most 1 h.
+ */
+internal fun refreshMargin(
+    issuedAt: Long,
+    expiresAt: Long,
+): Long =
+    ((expiresAt - issuedAt) / REFRESH_MARGIN_DIVISOR)
+        .coerceIn(MIN_REFRESH_MARGIN_SECONDS, MAX_REFRESH_MARGIN_SECONDS)
