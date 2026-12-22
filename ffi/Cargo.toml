@@ -1,0 +1,33 @@
+[package]
+name = "envelopeq-ffi"
+version = "0.0.0"
+description = "UniFFI facade over the EnvelopeQ core."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# The code generator. A feature, so that its dependencies stay out of the shipped library.
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+# The workspace table with one change: `forbid` rejects the `#[allow(unsafe_code)]` in the
+# code that UniFFI expands to, `deny` does not.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[dependencies]
+envelopeq-core = { path = "../core", version = "0.0.0" }
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }

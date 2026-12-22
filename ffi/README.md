@@ -4,3 +4,8 @@ UniFFI facade over `core/`. A small, stable surface: bytes and simple types in a
 callback interfaces for `KeyProvider` and `ReplayGuard`.
 
 No business logic here; it belongs in `core/`.
+
+**Status: crate skeleton.** Nothing is exported yet; T3.1
+([#23](https://github.com/envelopeq/envelopeq/issues/23)) defines the surface. The
+`uniffi-bindgen` binary generates the bindings from a built library. It is behind the
+`bindgen` feature, so that its dependencies stay out of the library.

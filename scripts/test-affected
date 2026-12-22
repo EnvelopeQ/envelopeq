@@ -84,6 +84,10 @@ touch_file bindings/node/src/lib.rs
 check "node binding" $'rust\nnode' --base "$map_commit"
 reset
 
+touch_file ffi/src/lib.rs
+check "ffi file" "rust" --base "$map_commit"
+reset
+
 touch_file bindings/README.md
 check "bindings index only" "" --base "$map_commit"
 reset

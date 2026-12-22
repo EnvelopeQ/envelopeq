@@ -9,6 +9,9 @@ ignore = [
   # (core-models -> hax-lib 0.3.7), and no libcrux release drops it yet. Remove the entry
   # once libcrux no longer depends on hax-lib 0.3.
   { id = "RUSTSEC-2026-0173", reason = "build-time proc-macro under libcrux, no fixed release" },
+  # basic-toml is unmaintained. Only the UniFFI code generator uses it (uniffi_bindgen ->
+  # askama), never the shipped library. Remove the entry once askama no longer depends on it.
+  { id = "RUSTSEC-2026-0374", reason = "build-time only, under uniffi_bindgen, no fixed release" },
 ]
 
 [bans]
@@ -36,4 +39,16 @@ exceptions = [
   { allow = ["MPL-2.0"], crate = "hpke-rs" },
   { allow = ["MPL-2.0"], crate = "hpke-rs-crypto" },
   { allow = ["MPL-2.0"], crate = "hpke-rs-libcrux" },
+  # UniFFI, for ffi/ only (T3.1, T3.2): used unmodified.
+  { allow = ["MPL-2.0"], crate = "uniffi" },
+  { allow = ["MPL-2.0"], crate = "uniffi_bindgen" },
+  { allow = ["MPL-2.0"], crate = "uniffi_core" },
+  { allow = ["MPL-2.0"], crate = "uniffi_internal_macros" },
+  { allow = ["MPL-2.0"], crate = "uniffi_macros" },
+  { allow = ["MPL-2.0"], crate = "uniffi_meta" },
+  { allow = ["MPL-2.0"], crate = "uniffi_parse_rs" },
+  { allow = ["MPL-2.0"], crate = "uniffi_pipeline" },
+  { allow = ["MPL-2.0"], crate = "uniffi_udl" },
+  # Build-time only, under uniffi_bindgen. The LLVM exception only adds permissions.
+  { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]

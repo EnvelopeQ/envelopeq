@@ -161,7 +161,7 @@ features:
       - "npm ci --prefix scripts && scripts/conformance rust"
 
   - id: F13-ffi
-    description: UniFFI facade over the core (placeholder until M3)
+    description: UniFFI facade over the core - crate skeleton, no exports yet (T3.1)
     paths:
       - "ffi/**"
     depends_on: [F12-core]
