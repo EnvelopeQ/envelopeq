@@ -8,79 +8,19 @@
 //! The checks of 3.5 run on every vector that opens. A signed request that passes steps 1 to
 //! 3 stops there and is counted: step 4 is T2.7 (#18).
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+mod common;
 
-use envelopeq_core::__vector_tests::{DeviceSignatures, check_meta, record_request};
+use std::collections::HashMap;
+
+use common::{Fixed, TestGuard, device_signatures, hex};
+use envelopeq_core::__vector_tests::{check_meta, record_request};
 use envelopeq_core::{
-    BoundValues, EnvelopeError, Insert, Partition, ReplayGuard, Response, Suite, open,
-    open_response, parse_request, seal, seal_response,
+    BoundValues, EnvelopeError, Response, Suite, open, open_response, parse_request, seal,
+    seal_response,
 };
-use rand::{TryCryptoRng, TryRng};
 use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../test-vectors/v1/request.json");
-
-/// Panics without the value: it can be a key, a plaintext or a whole envelope (1.7).
-fn hex(v: &Value) -> Vec<u8> {
-    let s = v.as_str().unwrap_or_else(|| panic!("not a hex string"));
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or_else(|_| panic!("not hex")))
-        .collect()
-}
-
-/// Hands out exactly its bytes (the vector's `eseed`), then fails.
-struct Fixed(Vec<u8>);
-
-impl TryRng for Fixed {
-    type Error = EnvelopeError;
-    fn try_next_u32(&mut self) -> Result<u32, EnvelopeError> {
-        let mut b = [0; 4];
-        self.try_fill_bytes(&mut b)?;
-        Ok(u32::from_le_bytes(b))
-    }
-    fn try_next_u64(&mut self) -> Result<u64, EnvelopeError> {
-        let mut b = [0; 8];
-        self.try_fill_bytes(&mut b)?;
-        Ok(u64::from_le_bytes(b))
-    }
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), EnvelopeError> {
-        if dst.len() > self.0.len() {
-            return Err(EnvelopeError::RandomnessFailed);
-        }
-        let rest = self.0.split_off(dst.len());
-        dst.copy_from_slice(&self.0);
-        self.0 = rest;
-        Ok(())
-    }
-}
-impl TryCryptoRng for Fixed {}
-
-/// Service and `request_id` of each recorded request. A `request_id` is unique per service
-/// across partitions (3.7.2), so the partition is not part of the entry.
-type Entries = HashSet<(Vec<u8>, [u8; 16])>;
-
-/// An in-memory guard.
-struct TestGuard {
-    entries: Mutex<Entries>,
-    available: bool,
-}
-
-impl ReplayGuard for TestGuard {
-    fn insert(&self, service: &[u8], _: Partition<'_>, request_id: &[u8; 16], _: u64) -> Insert {
-        if !self.available {
-            return Insert::Unavailable;
-        }
-        let entry = (service.to_vec(), *request_id);
-        let mut entries = self.entries.lock().unwrap_or_else(|_| panic!("poisoned"));
-        if entries.insert(entry) {
-            Insert::Inserted
-        } else {
-            Insert::Present
-        }
-    }
-}
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 enum Group {
@@ -119,20 +59,6 @@ fn request_vectors() {
 
     let now = file["server"]["now"].as_u64().unwrap();
     let service = file["service"].as_str().unwrap().as_bytes();
-
-    // The guard state every vector starts from (5.3).
-    let replay: Entries = file["server"]["replay"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| {
-            let id = hex(&e["request_id"]).try_into();
-            (
-                service.to_vec(),
-                id.unwrap_or_else(|_| panic!("not 16 bytes")),
-            )
-        })
-        .collect();
 
     let mut counts = HashMap::new();
     // Results of 3.5 by code, "ok", or "step 4" for a signed request that waits for T2.7.
@@ -181,21 +107,9 @@ fn request_vectors() {
         assert!(envelope == body, "{id}: sealed envelope differs from body");
 
         let expected = &v["expected"];
-        let signatures = match v["device_signatures"].as_str() {
-            Some("required") => DeviceSignatures::Required,
-            Some("optional") => DeviceSignatures::Optional,
-            _ => panic!("{id}: unknown device_signatures"),
-        };
-        let guard = TestGuard {
-            entries: Mutex::new(replay.clone()),
-            available: match v["replay_guard"].as_str() {
-                Some("available") => true,
-                Some("unavailable") => false,
-                _ => panic!("{id}: unknown replay_guard"),
-            },
-        };
+        let guard = TestGuard::new(&file, v);
         let want = expected.get("error").map_or("ok", |e| e.as_str().unwrap());
-        let checked = check_meta(&pt, now, signatures);
+        let checked = check_meta(&pt, now, device_signatures(v));
         if matches!(&checked, Ok((meta, _)) if meta.device.is_some()) {
             assert!(
                 ["ok", "E403", "E404", "E405", "E407"].contains(&want),

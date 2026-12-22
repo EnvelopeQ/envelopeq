@@ -57,7 +57,9 @@ jobs:
       cargo tree --locked -e features -p envelopeq-core > target/core-features.txt &&
       ! grep -E 'feature "sys[-_]rng"|hpke-rs-rust-crypto|p521' target/core-features.txt &&
       cargo run --locked -p envelopeq-vectorgen -- --check &&
-      cargo check --locked --manifest-path core/fuzz/Cargo.toml
+      cargo check --locked --manifest-path core/fuzz/Cargo.toml &&
+      npm ci --prefix scripts &&
+      scripts/conformance rust
   repo:
     paths: [scripts/**, impact-map.yml, test-vectors/**]
     run: >-
@@ -154,6 +156,9 @@ features:
       - "rust-toolchain.toml"
       - "clippy.toml"
       - "deny.toml"
+    tests:
+      - "cargo test --locked --workspace"
+      - "npm ci --prefix scripts && scripts/conformance rust"
 
   - id: F13-ffi
     description: UniFFI facade over the core (placeholder until M3)

@@ -40,6 +40,13 @@ policy, device signatures.
   plaintext of the encrypted error response (3.8). `ConfigError`, without a code, is for a
   configuration that is not valid.
 
+## Conformance
+
+`tests/conformance.rs` runs the v1 test vectors against the core. `scripts/conformance rust`
+(from the repository root) runs it and checks its report, see
+[docs/conformance.md](../docs/conformance.md). A PR that implements a pending check also
+lowers its count in `scripts/lib/conformance.mjs`.
+
 ## Fuzzing
 
 `core/fuzz/` is a cargo-fuzz crate outside the Rust workspace (it needs nightly). One target,
