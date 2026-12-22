@@ -10,9 +10,9 @@
 //! [`check_request`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
 //! cryptography comes in later modules.
 //!
-//! The server checks after the open (3.5: time, device signature, replay) are not public until
-//! `ServerContext` (#23). Without them an opened request has no replay protection and must not
-//! have a side effect.
+//! The server checks after the open (3.5: request header, time, device signature, replay) are
+//! not public until `ServerContext` (#23). Without them an opened request has no replay
+//! protection and must not have a side effect.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a

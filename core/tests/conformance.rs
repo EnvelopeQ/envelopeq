@@ -8,11 +8,11 @@
 
 mod common;
 
-use common::{Fixed, TestGuard, device_signatures, hex};
+use common::{Fixed, TestGuard, device_signatures, hex, request, server as server_config};
 use envelopeq_core::__vector_tests::{check_meta, record_request};
 use envelopeq_core::{
     BoundValues, EnvelopeError, ManifestState, Policy, RequestContext, Response, Signer, Suite,
-    open, open_response, parse_request, seal, seal_response, verify_manifest,
+    check_request, open, open_response, seal, seal_response, verify_manifest,
 };
 use serde_json::{Value, json};
 
@@ -20,8 +20,6 @@ const REQUEST: &str = include_str!("../../test-vectors/v1/request.json");
 const RESPONSE: &str = include_str!("../../test-vectors/v1/response.json");
 const MANIFEST: &str = include_str!("../../test-vectors/v1/manifest.json");
 
-/// Steps 1 to 6 of 1.3.5 as one call (T2.5).
-const SERVER_POLICY: u32 = 16;
 /// Step 4 of 3.5, the device signature (T2.7).
 const DEVICE_SIGNATURE: u32 = 18;
 /// What the client makes of an error response: 2.6.2 and 3.8.
@@ -100,26 +98,10 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
     let want = expected["error"].as_str();
     let before_3_5 = want.is_some() && expected["problem"].is_null();
     let envelope = hex(&v["body"]);
-    let max = number(&server["policy"]["max_envelope_size"]);
-    let parsed = parse_request(&envelope, max).and_then(|parts| Ok((parts, bound(v)?)));
-    if before_3_5 && want != Some("E201") {
-        return both(match (want, parsed) {
-            // The HTTP content type comes first and is not the core's yet.
-            (Some("E101"), _) => NotImplemented(SERVER_POLICY),
-            // The envelope is well formed; its key ID is not looked up yet.
-            (Some("E310"), Ok(_)) => NotImplemented(SERVER_POLICY),
-            (_, Ok(_)) => Fail("ok", None),
-            // The code is right, but not yet from one call that keeps the order of 1.3.5.
-            (_, Err(e)) if want == Some(e.code()) => NotImplemented(SERVER_POLICY),
-            (_, Err(e)) => Fail(e.code(), None),
-        });
-    }
-
-    // TODO(#16): the parse above and this fixed key are a server path put together here. The
-    // single call for steps 1 to 6 replaces them for every `open` and `encrypted_error` check,
-    // not only for the pending ones.
-    let private_key = hex(&server["keys"][0]["private_key"]);
-    let opened = parsed.and_then(|(parts, bound)| open(&parts, &private_key, &bound));
+    let (keys, policy) = server_config(file);
+    let now = number(&server["now"]);
+    let opened = check_request(&request(v, &envelope), &keys, &policy, now)
+        .and_then(|(parts, bound, key)| open(&parts, key.private_key(), &bound));
     let (plaintext, ctx) = match opened {
         Ok(_) if before_3_5 => return both(Fail("ok", None)),
         Ok(opened) => opened,
@@ -134,7 +116,6 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
         return both(Fail("ok", Some("plaintext")));
     }
 
-    let now = number(&server["now"]);
     let checked = check_meta(&plaintext, now, device_signatures(v));
     let in_steps_1_to_3 = matches!(want, Some("E401" | "E402" | "E406"));
     if let Ok((meta, body)) = &checked

@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use envelopeq_core::__vector_tests::DeviceSignatures;
-use envelopeq_core::{EnvelopeError, Insert, Partition, ReplayGuard};
+use envelopeq_core::{
+    EnvelopeError, Insert, Partition, Policy, ReplayGuard, Request, ServerKey, ServerKeys, Suite,
+};
 use rand::{TryCryptoRng, TryRng};
 use serde_json::Value;
 
@@ -96,6 +98,56 @@ impl TestGuard {
                 _ => panic!("{}: unknown replay_guard", vector["id"]),
             },
         }
+    }
+}
+
+/// The keys and the policy of the server in `request.json`. The file does not give
+/// `accept_until` and `max_lifetime`: the first is `now`, the last second at which a key is
+/// accepted, the second is the floor's.
+pub fn server(file: &Value) -> (ServerKeys, Policy) {
+    let server = &file["server"];
+    let suite = Suite::XWingSha256Aes256Gcm;
+    let now = server["now"].as_u64().unwrap_or_else(|| panic!("no now"));
+    let keys = server["keys"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no keys"));
+    let keys = keys.iter().map(|k| {
+        assert_eq!(k["suite"], "647a00010002", "suite of a server key");
+        let key_id = hex(&k["key_id"]).try_into();
+        let key_id = key_id.unwrap_or_else(|_| panic!("not 16 bytes"));
+        let private_key = hex(&k["private_key"]).into();
+        ServerKey::new(suite, hex(&k["public_key"]), private_key, key_id, now)
+            .unwrap_or_else(|_| panic!("server key"))
+    });
+    let service = file["service"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no service"));
+    let keys = ServerKeys::new(service.as_bytes(), keys.collect());
+
+    let policy = &server["policy"];
+    assert_eq!(policy["suites"], serde_json::json!(["647a00010002"]));
+    let number = |name: &str| policy[name].as_u64().unwrap_or_else(|| panic!("no {name}"));
+    let policy = Policy::server(
+        &[suite],
+        number("min_version").try_into().unwrap_or(0),
+        number("max_envelope_size").try_into().unwrap_or(0),
+        Policy::FLOOR.max_lifetime(),
+    );
+    (
+        keys.unwrap_or_else(|_| panic!("server keys")),
+        policy.unwrap_or_else(|_| panic!("server policy")),
+    )
+}
+
+/// The request of a vector, with its decoded `body`.
+pub fn request<'a>(vector: &'a Value, body: &'a [u8]) -> Request<'a> {
+    let header = |name: &str| vector[name].as_str().map(str::as_bytes);
+    Request {
+        content_type: header("content_type"),
+        method: header("method").unwrap_or_else(|| panic!("no method")),
+        target: header("target").unwrap_or_else(|| panic!("no target")),
+        envelopeq_content_type: header("envelopeq_content_type"),
+        body,
     }
 }
 

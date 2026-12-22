@@ -468,6 +468,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::codec::BoundValues;
+    use crate::crypto::seal;
     use EnvelopeError as E;
     use serde_json::Value;
 
@@ -910,6 +912,48 @@ mod tests {
         let xwing = [Suite::XWingSha256Aes256Gcm];
         assert_eq!(suites(vec![OTHER, XWING, XWING]), xwing);
         assert_eq!(suites(vec![OTHER]), []);
+    }
+
+    /// Not random: every byte is 7.
+    struct Sevens;
+
+    impl rand::TryRng for Sevens {
+        type Error = core::convert::Infallible;
+        fn try_next_u32(&mut self) -> core::result::Result<u32, Self::Error> {
+            Ok(0x0707_0707)
+        }
+        fn try_next_u64(&mut self) -> core::result::Result<u64, Self::Error> {
+            Ok(0x0707_0707_0707_0707)
+        }
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> core::result::Result<(), Self::Error> {
+            dst.fill(7);
+            Ok(())
+        }
+    }
+    impl rand::TryCryptoRng for Sevens {}
+
+    #[test]
+    fn seal_keeps_the_size_limit_of_the_effective_policy() {
+        let m = with(|d| d.max_envelope_size = 1200).manifest();
+        let key = m.choose_key(NOW).unwrap();
+        let bound = BoundValues::new(b"POST", b"/v1/transfers", b"application/json").unwrap();
+        let size = |plaintext: &[u8]| {
+            let max = m.effective_policy().max_envelope_size();
+            let suite = Suite::XWingSha256Aes256Gcm;
+            let sealed = seal(
+                &key.public_key,
+                &key.key_id,
+                suite,
+                &bound,
+                plaintext,
+                max,
+                Sevens,
+            );
+            sealed.map(|(envelope, _)| envelope.len())
+        };
+        // 1159 bytes are the header, `enc` and the tag.
+        assert_eq!(size(&[0; 41]), Ok(1200));
+        assert_eq!(size(&[0; 42]), Err(E::TooLarge));
     }
 
     #[test]
