@@ -115,6 +115,9 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
         });
     }
 
+    // TODO(#16): the parse above and this fixed key are a server path put together here. The
+    // single call for steps 1 to 6 replaces them for every `open` and `encrypted_error` check,
+    // not only for the pending ones.
     let private_key = hex(&server["keys"][0]["private_key"]);
     let opened = parsed.and_then(|(parts, bound)| open(&parts, &private_key, &bound));
     let (plaintext, ctx) = match opened {
@@ -122,7 +125,12 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
         Ok(opened) => opened,
         Err(e) => return both(same_code(e, want)),
     };
-    if *plaintext != hex(&v["seal"]["plaintext"]) {
+    // Only a positive vector has an expected plaintext.
+    let plaintext_want = match want {
+        None => &expected["plaintext"],
+        Some(_) => &v["seal"]["plaintext"],
+    };
+    if *plaintext != hex(plaintext_want) {
         return both(Fail("ok", Some("plaintext")));
     }
 
