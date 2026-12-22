@@ -61,11 +61,23 @@ pub enum EnvelopeError {
     /// E401: the request header (`meta`) is malformed.
     #[error("request header is malformed")]
     MalformedMeta,
+    /// E402: the request `timestamp` is more than `SKEW` from the server clock.
+    #[error("request timestamp is too far from the server clock")]
+    ClockSkew,
+    /// E403: the `request_id` was already accepted for this service.
+    #[error("request was already accepted")]
+    Replay,
+    /// E406: a device signature is required, but the request is unsigned.
+    #[error("device signature required")]
+    SignatureRequired,
+    /// E407: the `ReplayGuard` cannot answer.
+    #[error("replay guard is unavailable")]
+    ReplayGuardUnavailable,
 }
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 20] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -82,6 +94,10 @@ impl EnvelopeError {
         Self::RandomnessFailed,
         Self::UnencryptedErrorResponse,
         Self::MalformedMeta,
+        Self::ClockSkew,
+        Self::Replay,
+        Self::SignatureRequired,
+        Self::ReplayGuardUnavailable,
     ];
 
     /// The stable code of the spec, for example `"E103"`.
@@ -103,9 +119,86 @@ impl EnvelopeError {
             Self::RandomnessFailed => "E204",
             Self::UnencryptedErrorResponse => "E313",
             Self::MalformedMeta => "E401",
+            Self::ClockSkew => "E402",
+            Self::Replay => "E403",
+            Self::SignatureRequired => "E406",
+            Self::ReplayGuardUnavailable => "E407",
         }
+    }
+
+    /// The encrypted error response of 3.8 for a failure in 3.5: the HTTP status of 3.9 and
+    /// the exact plaintext. `None` for a code that has no such response.
+    ///
+    /// The server seals it with [`seal_response`](crate::seal_response) and the content type
+    /// `application/envelopeq-problem+json`. `server_now` is sent only with E402.
+    ///
+    /// ```
+    /// use envelopeq_core::EnvelopeError;
+    ///
+    /// let (status, plaintext) = EnvelopeError::Replay.problem(0).unwrap();
+    /// assert_eq!(status, 409);
+    /// assert_eq!(plaintext, br#"{"status":409,"code":"E403"}"#);
+    /// ```
+    pub fn problem(self, server_now: u64) -> Option<(u16, Vec<u8>)> {
+        let status: u16 = match self {
+            Self::MalformedMeta | Self::ClockSkew => 400,
+            Self::Replay => 409,
+            Self::SignatureRequired => 403,
+            Self::ReplayGuardUnavailable => 503,
+            _ => return None,
+        };
+        let now = match self {
+            Self::ClockSkew => format!(r#","now":{server_now}"#),
+            _ => String::new(),
+        };
+        let code = self.code();
+        let plaintext = format!(r#"{{"status":{status},"code":"{code}"{now}}}"#);
+        Some((status, plaintext.into_bytes()))
     }
 }
 
 /// Result with [`EnvelopeError`].
 pub type Result<T> = core::result::Result<T, EnvelopeError>;
+
+#[cfg(test)]
+mod tests {
+    use super::EnvelopeError as E;
+
+    #[test]
+    fn problem_is_byte_exact_and_only_for_3_5() {
+        let skew = |now: u64| format!(r#"{{"status":400,"code":"E402","now":{now}}}"#);
+        for (e, now, status, want) in [
+            (E::MalformedMeta, 5, 400, r#"{"status":400,"code":"E401"}"#),
+            (
+                E::ClockSkew,
+                0,
+                400,
+                r#"{"status":400,"code":"E402","now":0}"#,
+            ),
+            (
+                E::ClockSkew,
+                (1 << 63) - 1,
+                400,
+                &skew(9_223_372_036_854_775_807),
+            ),
+            (E::Replay, 5, 409, r#"{"status":409,"code":"E403"}"#),
+            (
+                E::SignatureRequired,
+                5,
+                403,
+                r#"{"status":403,"code":"E406"}"#,
+            ),
+            (
+                E::ReplayGuardUnavailable,
+                5,
+                503,
+                r#"{"status":503,"code":"E407"}"#,
+            ),
+        ] {
+            assert_eq!(e.problem(now), Some((status, want.as_bytes().to_vec())));
+        }
+        for e in E::ALL {
+            assert_eq!(e.problem(5).is_some(), e.code().starts_with("E4"), "{e:?}");
+        }
+    }
+}

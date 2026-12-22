@@ -4,7 +4,10 @@ Rust core: envelope codec, HPKE seal/open, response encryption, manifest verific
 policy, device signatures.
 
 - Pure functions over bytes. Time, randomness, server keys and the replay cache come in
-  through the `Clock`, `Rng`, `KeyProvider` and `ReplayGuard` traits.
+  through the caller: server private keys are bytes passed to `open`, `now` is read from a
+  `Clock`, the replay cache is a `ReplayGuard`, and
+  randomness is `TryCryptoRng` of `rand` 0.10. The core re-exports that trait, so `rand` is
+  part of its public API and a major `rand` update is a `feat!:`.
 - No network, file system, clock or RNG access directly. No `unsafe`. Never logs secrets.
 - Cryptographic primitives come only from libcrux; the core only wires them per the spec.
 
@@ -18,8 +21,14 @@ policy, device signatures.
   Every open failure is E201 and takes the same steps (2.5). Seal and open of the response
   (1.4.2 to 1.4.4) with HKDF and AES-256-GCM through the same crate: the client checks run
   in the order of 1.4.4 (E313, E108, E110, E109, E107, E106) and every open failure is E202.
+- `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
+  with the contract an implementation keeps.
+- `checks`: the server checks of 3.5 after the open: `meta`, time and signature required
+  (E401, E402, E406), then the replay cache (E403, E407). Not public until the server context
+  runs them in order (#23); the device signature (step 4) is #18.
 - `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
-  short fixed text that never contains input bytes.
+  short fixed text that never contains input bytes. `problem()` gives the status and
+  plaintext of the encrypted error response (3.8).
 
 ## Fuzzing
 
