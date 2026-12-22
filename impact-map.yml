@@ -145,7 +145,7 @@ features:
       - "npm ci --prefix scripts && npm test --prefix scripts"
 
   - id: F12-core
-    description: Rust core (envelope codec, HPKE seal/open, response encryption, hybrid signature verification, manifest verification, key choice and client policy, time and replay checks, errors; M2 in progress) and the Rust workspace settings
+    description: Rust core (envelope codec, HPKE seal/open, response encryption, hybrid signature verification, manifest verification, key choice and client policy, server policy and key checks, time and replay checks, errors; M2 in progress) and the Rust workspace settings
     depends_on: [F10-spec, F11-vectors]
     paths:
       - "core/**"

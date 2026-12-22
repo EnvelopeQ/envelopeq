@@ -18,13 +18,14 @@ const MANIFEST_VERSION: u8 = 0x01;
 const MANIFEST_LABEL: &[u8] = b"envelopeq manifest";
 const KEY_LABEL: &[u8] = b"envelopeq key";
 
-/// A policy (2.4.1). [`Manifest::effective_policy`] is the one a client uses.
+/// A policy (2.4.1). A client uses [`Manifest::effective_policy`], a server
+/// [`Policy::server`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
-    suites: Cow<'static, [Suite]>,
-    min_version: u8,
-    max_envelope_size: u32,
-    max_lifetime: u32,
+    pub(crate) suites: Cow<'static, [Suite]>,
+    pub(crate) min_version: u8,
+    pub(crate) max_envelope_size: u32,
+    pub(crate) max_lifetime: u32,
 }
 
 impl Policy {
@@ -321,7 +322,7 @@ fn check_time(issued_at: u64, expires_at: u64, policy: &Policy, now: u64) -> Res
 }
 
 /// `key_id` of 2.2. `service` is within the bounds of 2.3.1.
-fn key_id(service: &[u8], suite: &[u8; 6], public_key: &[u8]) -> [u8; KEY_ID_LEN] {
+pub(crate) fn key_id(service: &[u8], suite: &[u8; 6], public_key: &[u8]) -> [u8; KEY_ID_LEN] {
     let mut input = [KEY_LABEL, &[0]].concat();
     put_lp(&mut input, service);
     input.extend_from_slice(suite);

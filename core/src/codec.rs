@@ -61,6 +61,14 @@ impl Suite {
         }
     }
 
+    /// The 6 suite bytes of `hdr` (1.3.1) and of `key_id` (2.2).
+    pub(crate) const fn ids(self) -> [u8; 6] {
+        let [k0, k1] = self.kem_id().to_be_bytes();
+        let [d0, d1] = self.kdf_id().to_be_bytes();
+        let [a0, a1] = self.aead_id().to_be_bytes();
+        [k0, k1, d0, d1, a0, a1]
+    }
+
     /// `Npk`: length of the KEM public key.
     pub const fn npk(self) -> usize {
         match self {
@@ -95,9 +103,7 @@ pub fn encode_header(key_id: &[u8; KEY_ID_LEN], suite: Suite) -> [u8; HDR_LEN] {
     let mut h = [0u8; HDR_LEN];
     h[0] = VERSION;
     h[1..17].copy_from_slice(key_id);
-    h[17..19].copy_from_slice(&suite.kem_id().to_be_bytes());
-    h[19..21].copy_from_slice(&suite.kdf_id().to_be_bytes());
-    h[21..23].copy_from_slice(&suite.aead_id().to_be_bytes());
+    h[17..23].copy_from_slice(&suite.ids());
     h
 }
 
@@ -635,6 +641,9 @@ mod tests {
             (E::KeyIdMismatch, "E307"),
             (E::NoUsableKey, "E308"),
             (E::WrongService, "E309"),
+            (E::UnknownKeyId, "E310"),
+            (E::SuiteKeyMismatch, "E311"),
+            (E::SuiteNotAllowed, "E312"),
             (E::UnencryptedErrorResponse, "E313"),
             (E::MalformedMeta, "E401"),
             (E::ClockSkew, "E402"),
