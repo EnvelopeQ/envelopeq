@@ -5,9 +5,14 @@
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
 //! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
 //! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key
-//! manifest ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]) and
-//! their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the cryptography comes in
-//! later modules.
+//! manifest ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]), the
+//! server's policy, keys and checks before the open ([`Policy::server`], [`ServerKeys`],
+//! [`check_request`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
+//! cryptography comes in later modules.
+//!
+//! The server checks after the open (3.5: time, device signature, replay) are not public until
+//! `ServerContext` (#23). Without them an opened request has no replay protection and must not
+//! have a side effect.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a
@@ -22,6 +27,7 @@ mod crypto_sig;
 mod error;
 mod interfaces;
 mod manifest;
+mod policy;
 
 pub use checks::SKEW;
 pub use codec::{
@@ -34,6 +40,7 @@ pub use crypto_sig::Signer;
 pub use error::{ConfigError, EnvelopeError, Result};
 pub use interfaces::{Clock, Insert, Partition, ReplayGuard};
 pub use manifest::{MAX_MANIFEST, Manifest, ManifestKey, ManifestState, Policy, verify_manifest};
+pub use policy::{Request, ServerKey, ServerKeys, check_request};
 pub use rand::{TryCryptoRng, TryRng};
 
 /// Not API: no semver promise. The checks of 3.5 for the vector runner in `tests/`; it goes

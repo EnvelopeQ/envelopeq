@@ -30,6 +30,9 @@ policy, device signatures.
   false, and then stores the new one. `Manifest::choose_key` checks the time again and picks the
   key to seal to (2.3.4, E308); `Manifest::effective_policy` is the floor combined with the
   manifest's policy (2.4.2).
+- `policy`: the server side of `spec/02-manifest-policy.md` 2.3.5 and 2.4: `Policy::server` and
+  `ServerKeys::new` check the configuration (`ConfigError`), and `check_request` runs steps 1 to
+  6 of `spec/01-envelope.md` 1.3.5 before the open (E101 to E106, E310 to E312).
 - `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
   with the contract an implementation keeps.
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required

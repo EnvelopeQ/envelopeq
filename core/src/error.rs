@@ -83,6 +83,15 @@ pub enum EnvelopeError {
     /// E309: the manifest is for another service than the configured one.
     #[error("manifest is for another service")]
     WrongService,
+    /// E310: the `key_id` is not one the server accepts now.
+    #[error("unknown key ID")]
+    UnknownKeyId,
+    /// E311: the suite IDs of the request are not the suite of its key.
+    #[error("suite does not match the key")]
+    SuiteKeyMismatch,
+    /// E312: the server policy does not allow the suite.
+    #[error("suite is not allowed by the server policy")]
+    SuiteNotAllowed,
     /// E313: the server sent an unencrypted error response (`application/problem+json`, 2.6).
     #[error("server sent an unencrypted error response")]
     UnencryptedErrorResponse,
@@ -105,7 +114,7 @@ pub enum EnvelopeError {
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 32] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -129,6 +138,9 @@ impl EnvelopeError {
         Self::KeyIdMismatch,
         Self::NoUsableKey,
         Self::WrongService,
+        Self::UnknownKeyId,
+        Self::SuiteKeyMismatch,
+        Self::SuiteNotAllowed,
         Self::UnencryptedErrorResponse,
         Self::MalformedMeta,
         Self::ClockSkew,
@@ -163,6 +175,9 @@ impl EnvelopeError {
             Self::KeyIdMismatch => "E307",
             Self::NoUsableKey => "E308",
             Self::WrongService => "E309",
+            Self::UnknownKeyId => "E310",
+            Self::SuiteKeyMismatch => "E311",
+            Self::SuiteNotAllowed => "E312",
             Self::UnencryptedErrorResponse => "E313",
             Self::MalformedMeta => "E401",
             Self::ClockSkew => "E402",

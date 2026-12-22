@@ -112,7 +112,11 @@ pub fn seal<R: TryCryptoRng + 'static>(
 }
 
 /// Opens a parsed request (1.3.5 step 7) with the server private key `sk_r` and returns the
-/// plaintext and the context for the response. Steps 1 to 6 are the caller's.
+/// plaintext and the context for the response. Steps 1 to 6 are the caller's
+/// ([`check_request`](crate::check_request)).
+///
+/// A successful open gives no replay protection: the checks of 3.5 must still pass before the
+/// request has any side effect. They are not public until `ServerContext` (#23).
 ///
 /// Every failure, in the KEM or in the AEAD, is the one error E201 (2.5). To keep the time
 /// the same, a KEM failure still runs the key schedule and `Open`, with a dummy secret.
