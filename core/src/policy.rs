@@ -66,6 +66,7 @@ impl ServerKey {
     ///
     /// `accept_until` is the last second at which the server accepts the key, Unix seconds:
     /// `expires_at` + [`SKEW`](crate::SKEW) of the latest manifest of the service that lists it.
+    /// A wrong unit is not detected: with milliseconds the key in effect never expires.
     ///
     /// It does not check that the private key belongs to the public key: with a wrong one every
     /// request to this key fails with E201.
@@ -175,6 +176,10 @@ impl fmt::Debug for Request<'_> {
 /// [`Policy::server`] and `now` is the time of the server's [`Clock`](crate::Clock). Step 7 is
 /// [`open`](crate::open) with the returned parts, [`ServerKey::private_key`] and bound values.
 ///
+/// The checks of 3.5 (time, device signature, replay) must pass after the open and before the
+/// request has any side effect: this function and `open` alone give no replay protection.
+/// Those checks are not public until `ServerContext` (#23).
+///
 /// The integration also checks the size against `Content-Length` and while it reads the body,
 /// before the whole body is in memory.
 ///
@@ -205,6 +210,7 @@ pub fn check_request<'a, 'k>(
     // Steps 2 to 4.
     let parts = parse_request(request.body, policy.max_envelope_size())?;
     // `Policy::server` rules this out, but a client's effective policy can have it (2.4.2).
+    // For such a policy the order does not hold: an unknown suite is E105 before this E104.
     if policy.min_version() > VERSION {
         return Err(EnvelopeError::UnsupportedVersion);
     }

@@ -7,8 +7,12 @@
 //! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key
 //! manifest ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]), the
 //! server's policy, keys and checks before the open ([`Policy::server`], [`ServerKeys`],
-//! [`check_request`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the cryptography comes in
-//! later modules.
+//! [`check_request`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
+//! cryptography comes in later modules.
+//!
+//! The server checks after the open (3.5: time, device signature, replay) are not public until
+//! `ServerContext` (#23). Without them an opened request has no replay protection and must not
+//! have a side effect.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a
