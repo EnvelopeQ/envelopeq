@@ -61,8 +61,8 @@ pub struct ServerKey {
 }
 
 impl ServerKey {
-    /// A key as a manifest of the service lists it, with its private key. A public key that
-    /// does not have the length of the suite's KEM is a [`ConfigError`].
+    /// A key as a manifest of the service lists it, with its private key. A public or
+    /// private key that does not have the length of the suite's KEM is a [`ConfigError`].
     ///
     /// `accept_until` is the last second at which the server accepts the key, Unix seconds:
     /// `expires_at` + [`SKEW`](crate::SKEW) of the latest manifest of the service that lists it.
@@ -76,7 +76,7 @@ impl ServerKey {
         key_id: [u8; KEY_ID_LEN],
         accept_until: u64,
     ) -> Result<Self, ConfigError> {
-        if public_key.len() != suite.npk() {
+        if public_key.len() != suite.npk() || private_key.len() != suite.nsk() {
             return Err(ConfigError);
         }
         Ok(Self {
@@ -106,7 +106,10 @@ impl fmt::Debug for ServerKey {
 /// The keys the server accepts for one service (2.3.5). A server of several services has one
 /// set for each, and uses the set of the service that the request is for.
 #[derive(Debug)]
-pub struct ServerKeys(Vec<ServerKey>);
+pub struct ServerKeys {
+    service: Vec<u8>,
+    keys: Vec<ServerKey>,
+}
 
 impl ServerKeys {
     /// Checks the keys of `service`. It is a [`ConfigError`] if `service` is not 1 to 255
@@ -125,7 +128,16 @@ impl ServerKeys {
                 return Err(ConfigError);
             }
         }
-        Ok(Self(keys))
+        Ok(Self {
+            service: service.to_vec(),
+            keys,
+        })
+    }
+
+    /// The service of these keys. The checks after the open use this value for the service of
+    /// a request, never one from the route or a header (3.4).
+    pub fn service(&self) -> &[u8] {
+        &self.service
     }
 }
 
@@ -192,12 +204,16 @@ pub fn check_request<'a, 'k>(
     }
     // Steps 2 to 4.
     let parts = parse_request(request.body, policy.max_envelope_size())?;
+    // `Policy::server` rules this out, but a client's effective policy can have it (2.4.2).
+    if policy.min_version() > VERSION {
+        return Err(EnvelopeError::UnsupportedVersion);
+    }
     // Step 5. An absent header is the empty value.
     let content_type = request.envelopeq_content_type.unwrap_or_default();
     let bound = BoundValues::new(request.method, request.target, content_type)?;
     // Step 6.
     let key = keys
-        .0
+        .keys
         .iter()
         .find(|k| k.key_id == *parts.key_id && now <= k.accept_until)
         .ok_or(EnvelopeError::UnknownKeyId)?;
@@ -302,6 +318,42 @@ mod tests {
             let key = ServerKey::new(XWING, vec![1; len], vec![0; 32].into(), [0; 16], NOW);
             assert_eq!(key.err(), Some(ConfigError), "{len}");
         }
+        for len in [0, 31, 33] {
+            let key = ServerKey::new(XWING, vec![1; 1216], vec![0; len].into(), [0; 16], NOW);
+            assert_eq!(key.err(), Some(ConfigError), "{len}");
+        }
+    }
+
+    /// The `key_id` here is not computed by this crate.
+    #[test]
+    fn vector_key_loads_for_its_service() {
+        let file = include_str!("../../test-vectors/v1/request.json");
+        let file: serde_json::Value = serde_json::from_str(file).unwrap();
+        let hex = |name: &str| -> Vec<u8> {
+            let s = file["server"]["keys"][0][name].as_str().unwrap();
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let load = |service: &[u8]| {
+            let id = hex("key_id").try_into().unwrap();
+            let sk = hex("private_key").into();
+            let key = ServerKey::new(XWING, hex("public_key"), sk, id, NOW).unwrap();
+            ServerKeys::new(service, vec![key])
+        };
+        let service = file["service"].as_str().unwrap().as_bytes();
+        assert_eq!(load(service).unwrap().service(), service);
+        assert_eq!(load(b"b.example").err(), Some(ConfigError));
+    }
+
+    #[test]
+    fn policy_above_this_version_rejects_every_request() {
+        let mut policy = Policy::FLOOR;
+        policy.min_version = VERSION + 1;
+        let body = envelope(&key(SERVICE, 1), MIN);
+        let e = check(&request(&body), &keys(), &policy, NOW);
+        assert_eq!(e, Some(E::UnsupportedVersion));
     }
 
     #[test]
@@ -371,7 +423,8 @@ mod tests {
     fn checks_run_in_spec_order() {
         let mut k = key(SERVICE, 1);
         k.suite = OTHER;
-        let mut keys = ServerKeys(vec![k]);
+        let mut keys = keys();
+        keys.keys = vec![k];
         let mut policy = Policy::server(&[XWING], 1, 1200, 1).unwrap();
         policy.suites = vec![].into();
 
@@ -404,7 +457,7 @@ mod tests {
         assert_eq!(run(r, &body, &keys, &policy), Some(E::UnknownKeyId));
         body[1..17].copy_from_slice(&key(SERVICE, 1).key_id);
         assert_eq!(run(r, &body, &keys, &policy), Some(E::SuiteKeyMismatch));
-        keys.0[0].suite = XWING.ids();
+        keys.keys[0].suite = XWING.ids();
         assert_eq!(run(r, &body, &keys, &policy), Some(E::SuiteNotAllowed));
         assert_eq!(run(r, &body, &keys, &Policy::FLOOR), None);
     }

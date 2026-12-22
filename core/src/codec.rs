@@ -76,6 +76,13 @@ impl Suite {
         }
     }
 
+    /// `Nsk`: length of the KEM private key. For X-Wing it is the 32-byte seed.
+    pub const fn nsk(self) -> usize {
+        match self {
+            Self::XWingSha256Aes256Gcm => 32,
+        }
+    }
+
     /// `Nenc`: length of the encapsulated key.
     pub const fn nenc(self) -> usize {
         match self {
