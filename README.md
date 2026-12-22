@@ -32,7 +32,7 @@ examples/, testbed/      demo and test apps, test servers, gateway
 | `examples/` | Small usage examples, built in CI |
 | `testbed/` | End-to-end test servers, client apps and gateway (Docker) |
 | `docs/` | Conventions and architecture decision records |
-| `scripts/`, `impact-map.yml` | Repository tooling; the map of features to paths, checked by `scripts/impact-check` |
+| `scripts/`, `impact-map.yml` | Repository tooling; the map of features to paths, checked by `scripts/impact-check`; `scripts/conformance` runs the test vectors ([docs](docs/conformance.md)) |
 
 ## Contributing
 

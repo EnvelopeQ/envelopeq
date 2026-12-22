@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs the test vectors against one implementation and checks its report (docs/conformance.md).
-// Exit 0: PASS, or INCOMPLETE without --complete. Exit 1: FAIL. Exit 2: usage or I/O error.
+// Exit 0: PASS, or INCOMPLETE without --complete. Exit 1: FAIL. Exit 2: usage, language table or I/O error.
 // Usage: scripts/conformance <language> [--complete]
 const USAGE = "usage: scripts/conformance <language> [--complete]";
 
@@ -38,4 +38,8 @@ try {
   fail(`cannot read test-vectors/v1 (${err?.code ?? err?.message ?? err})`);
 }
 const complete = args.includes("--complete");
-process.exitCode = lib.runLanguage({ name, entry: lib.LANGUAGES[name], vectors, complete });
+try {
+  process.exitCode = lib.runLanguage({ name, entry: lib.LANGUAGES[name], vectors, complete });
+} catch (err) {
+  fail(`${err?.message ?? err}`); // a mistake in the language table, or no temporary directory
+}

@@ -238,6 +238,12 @@ test("a command that cannot start exits 1", () => {
   assert.match(r.text, /command failed \(ENOENT\)/);
 });
 
+test("a mistake in the table entry throws before the command runs", () => {
+  const leftOut = [{ group: "request", check: "opne", reason }];
+  // The command writes no report: without the early check this would return 1 and not throw.
+  assert.throws(() => run("", { extra: { leftOut } }), /demo: unknown row request\/opne/);
+});
+
 test("a missing or broken report exits 1 and is not printed", () => {
   const missing = run("");
   assert.deepEqual([missing.code, missing.last], [1, "FAIL"]);

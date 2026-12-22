@@ -12,7 +12,8 @@ Needs Node 24+, `npm ci --prefix scripts`, and the toolchain of the language.
 
 ## Checks
 
-One check is a group, a vector ID and a check name. A report has exactly one result for each.
+One check is a group, a vector ID and a check name. A report has exactly one result for each,
+except for the rows in the language's `leftOut` (see "Add a language"): it has none for those.
 
 | Group | Check | Role | Vectors | Passes when |
 | --- | --- | --- | --- | --- |
@@ -75,7 +76,8 @@ implementation is being written. A release needs `--complete`.
 
 `FAIL` covers a failed check, a check that is missing, reported twice or unknown, a report that
 does not match the schema, a command that fails or writes no report, and pending counts that
-differ from the language table. An unknown language or a wrong argument is exit code 2.
+differ from the language table. An unknown language, a wrong argument, a
+mistake in the language table or an I/O error is exit code 2.
 
 ## Add a language
 
@@ -94,9 +96,11 @@ differ from the language table. An unknown language or a wrong argument is exit 
    - `command` is an argument list. It runs from the repository root without a shell. If the
      runner works on a device, the command also copies the report back.
    - `leftOut` lists checks that do not apply to the implementation, such as the server checks
-     of a client-only binding. Each needs a reason, which is printed on every run.
+     of a client-only binding. Each needs a reason, which is printed on every run. The
+     runner must not report these checks.
    - `pending` lists the `not_implemented` results by issue. The counts must match exactly in
      both directions, so the PR that implements a check also lowers its count.
+     Only the counts are compared, so do not swap one pending vector for another.
 3. Run `scripts/conformance <language>` in the CI job of that language, through `run` in
    `impact-map.yml`.
 4. Break one expected value in a local copy of a vector, and check that the runner reports a

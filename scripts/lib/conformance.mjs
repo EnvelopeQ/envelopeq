@@ -159,8 +159,12 @@ function collectReport(command) {
   }
 }
 
-/** Runs one language, prints the result with `print` and returns the exit code (0 or 1). */
+/**
+ * Runs one language, prints the result with `print` and returns the exit code (0 or 1).
+ * Throws on a mistake in the table entry, before the command runs.
+ */
 export function runLanguage({ name, entry, vectors, complete = false, print = console.log }) {
+  requiredChecks(name, entry, vectors);
   const { problems, report } = collectReport(entry.command);
   let status = "FAIL";
   let pending = new Map();
