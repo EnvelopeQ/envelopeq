@@ -47,8 +47,9 @@ impl Policy {
     }
 
     /// The largest request envelope, in bytes: the limit to pass to [`seal`](crate::seal).
-    pub fn max_envelope_size(&self) -> u32 {
-        self.max_envelope_size
+    pub fn max_envelope_size(&self) -> usize {
+        // Lossless: a caller only gets policies capped at the floor, 1 MiB.
+        self.max_envelope_size as usize
     }
 
     /// The longest allowed lifetime of a manifest, in seconds.
@@ -147,6 +148,10 @@ impl Manifest {
     /// It first repeats steps 6 and 7 of 2.3.3, so call it before every seal and do not keep
     /// the key.
     ///
+    /// Call it only on the last manifest accepted for the service. It compares `now` with the
+    /// `issued_at` of this manifest, not with the stored one, so an older `Manifest` would still
+    /// return a key that a newer one has dropped, and a clock set back could revive it.
+    ///
     /// Errors: E304 if the manifest is not valid at `now`, E306 if its lifetime is too long,
     /// E308 if no key is usable or the policy excludes [`VERSION`]. The request then fails; it
     /// is never sent without an envelope.
@@ -212,10 +217,12 @@ impl fmt::Debug for ManifestKey {
 ///
 /// After the call, in this order, the caller:
 /// 1. deletes `stored` if [`ManifestState::is_signer_configured`] is false, also on an error;
-/// 2. on success, stores [`Manifest::state`]. Deleting after this could remove the new state.
+/// 2. on success, stores [`Manifest::state`]. Deleting after this could remove the new state;
+/// 3. on success, replaces every cached [`Manifest`] of the service, in all client instances:
+///    only the last accepted one may be used ([`Manifest::choose_key`]).
 ///
-/// It loads, verifies, deletes and stores under one lock per service: otherwise a slower call
-/// can put an older manifest over a newer one.
+/// It loads, verifies, deletes, stores and replaces under one lock per service: otherwise a
+/// slower call can put an older manifest over a newer one.
 ///
 /// A success holds for `now` only: [`Manifest::choose_key`] repeats steps 6 and 7 before every
 /// seal (2.3.4).
@@ -640,9 +647,9 @@ mod tests {
                 .collect();
             assert_eq!(suites, want, "{id}");
             for (name, got) in [
-                ("min_version", u32::from(got.min_version())),
-                ("max_envelope_size", got.max_envelope_size()),
-                ("max_lifetime", got.max_lifetime()),
+                ("min_version", Value::from(got.min_version())),
+                ("max_envelope_size", got.max_envelope_size().into()),
+                ("max_lifetime", got.max_lifetime().into()),
             ] {
                 assert_eq!(policy[name], got, "{id}: {name}");
             }
