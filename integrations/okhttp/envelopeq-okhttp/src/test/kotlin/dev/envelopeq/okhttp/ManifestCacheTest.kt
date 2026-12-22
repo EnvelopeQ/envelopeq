@@ -147,7 +147,7 @@ class ManifestCacheTest {
     @Test
     fun stateOfARemovedSignerIsDeletedAndPassedAsAbsent() {
         cache(FakeSource()).current()
-        verifier.signerConfigured = false
+        verifier.isConfigured = { false }
         verifier.failVerify = true
         expectFailure("verify fails") { cache(FakeSource()).current() }
         assertNull("deleted", store.load(service))
@@ -245,6 +245,32 @@ class ManifestCacheTest {
     }
 
     @Test
+    fun removedSignerCleanupKeepsAStateSavedByAnotherCache() {
+        val removed = ManifestState(1, 1, byteArrayOf(1))
+        store.save(service, removed)
+        verifier.isConfigured = { it.serial != removed.serial }
+        verifier.serialOf = { it[0].toLong() }
+        // Another cache replaces the removed signer's state right after this one has loaded it.
+        var first = true
+        val shared =
+            object : ManifestStore by store {
+                override fun load(service: ByteArray): ManifestState? {
+                    val loaded = store.load(service)
+                    if (first) {
+                        first = false
+                        cache(FakeSource(body = byteArrayOf(6))).current()
+                    }
+                    return loaded
+                }
+            }
+        val late = ManifestCache(service, FakeSource(body = byteArrayOf(5)), verifier, shared, clock)
+        val e = expectFailure("older manifest after a newer one was accepted") { late.current() }
+        assertEquals("E305", (e as EnvelopeIOException).code)
+        assertEquals("the newer state is checked", 6L, verifier.storedSeen.last()!!.serial)
+        assertEquals("the newer state is kept", 6L, store.load(service)!!.serial)
+    }
+
+    @Test
     fun newerCachedStateIsPassedWhenTheStoreReturnsAnOlderOne() {
         val old = ManifestState(1, 1, byteArrayOf(1))
         val outdated =
@@ -272,6 +298,32 @@ class ManifestCacheTest {
         cache.markStale()
         cache.current()
         assertEquals("the interval counts from the new attempt", 2, source.fetches.get())
+    }
+
+    @Test(timeout = 20_000)
+    fun callersThatReadTheClockOutOfOrderCauseOneRefresh() {
+        val source = FakeSource()
+        var onNow: () -> Unit = {}
+        val racing =
+            Clock {
+                val now = clock.now()
+                onNow.also { onNow = {} }()
+                now
+            }
+        val cache = ManifestCache(service, source, verifier, store, racing)
+        val first = cache.current()
+        clock.advance(3_600 - 300)
+        source.fail = true
+        // After this caller read the time, another one a second later tries to overtake it.
+        val other = Thread { cache.current() }
+        onNow = {
+            clock.advance(1)
+            other.start()
+            other.join(500)
+        }
+        assertSame(first, cache.current())
+        other.join()
+        assertEquals("one refresh within 60 s", 2, source.fetches.get())
     }
 
     @Test

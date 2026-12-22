@@ -37,9 +37,26 @@ public interface ManifestStore {
         state: ManifestState,
     )
 
-    /** Deletes the stored state of [service], if any. */
+    /**
+     * Deletes the stored state of [service], if any, whatever it is. This is how an app recovers
+     * from a corrupt state; the client itself uses [deleteIfUnchanged].
+     */
     @Throws(IOException::class)
     public fun delete(service: ByteArray)
+
+    /**
+     * Deletes the stored state of [service] only if it still has the serial and the payload of
+     * [expected], and does nothing otherwise.
+     *
+     * An implementation must compare and delete in one atomic step. The client uses this for the
+     * state of a signer that is no longer configured (2.3.3), so that it cannot delete a newer
+     * state that another client on the same store has just saved.
+     */
+    @Throws(IOException::class)
+    public fun deleteIfUnchanged(
+        service: ByteArray,
+        expected: ManifestState,
+    )
 }
 
 /**
@@ -66,10 +83,25 @@ public class InMemoryManifestStore : ManifestStore {
         synchronized(states) { states.remove(key(service)) }
     }
 
+    override fun deleteIfUnchanged(
+        service: ByteArray,
+        expected: ManifestState,
+    ) {
+        synchronized(states) {
+            if (sameState(states[key(service)], expected)) states.remove(key(service))
+        }
+    }
+
     private fun key(service: ByteArray): String = service.joinToString("") { "%02x".format(it) }
 }
 
-/** Fails when [new] may not replace [stored] (2.3.3 step 8). */
+/** True if [stored] has the serial and the payload of [expected]. */
+private fun sameState(
+    stored: ManifestState?,
+    expected: ManifestState,
+): Boolean = stored != null && stored.serial == expected.serial && stored.payload.contentEquals(expected.payload)
+
+/** Fails with E305 when [new] may not replace [stored] (2.3.3 step 8). */
 private fun requireNoRollback(
     stored: ManifestState?,
     new: ManifestState,
@@ -77,7 +109,7 @@ private fun requireNoRollback(
     if (stored == null) return
     val order = java.lang.Long.compareUnsigned(new.serial, stored.serial)
     if (order < 0 || (order == 0 && !new.payload.contentEquals(stored.payload))) {
-        throw IOException("a newer manifest state is already stored")
+        throw EnvelopeIOException("E305", "manifest would roll back the stored state")
     }
 }
 
@@ -88,7 +120,7 @@ private fun requireNoRollback(
  * the service bytes and the state; [load] of another service returns null and [save] of another
  * service fails with [IllegalArgumentException]. Use one directory per service. Writes go to a
  * temporary file that is then renamed, so a crash leaves the old or the new state. A corrupt
- * file fails [load] and [save] (it is never read as "no state"); [delete] removes it.
+ * file fails [load], [save] and [deleteIfUnchanged] (it is never read as "no state"); [delete] removes it.
  *
  * Instances on the same directory in one process share a lock and can be used together. Several
  * processes on one directory are not supported: they could roll back the state or corrupt the
@@ -116,7 +148,7 @@ public class FileManifestStore(
         service: ByteArray,
         state: ManifestState,
     ) {
-        require(service.size in 1..MAX_SERVICE) { "service must be 1 to 255 bytes" }
+        require(service.size in 1..StateFile.MAX_SERVICE) { "service must be 1 to 255 bytes" }
         synchronized(lock()) {
             val stored = read()
             require(stored == null || stored.first.contentEquals(service)) {
@@ -125,7 +157,7 @@ public class FileManifestStore(
             requireNoRollback(stored?.second, state)
             directory.mkdirs()
             FileOutputStream(temp).use { out ->
-                out.write(encode(service, state))
+                out.write(StateFile.encode(service, state))
                 out.fd.sync()
             }
             Files.move(
@@ -157,21 +189,49 @@ public class FileManifestStore(
                     null
                 }
             val ours = stored == null || stored.first.contentEquals(service)
-            if (ours && !file.delete() && file.exists()) throw IOException("cannot delete the manifest state file")
+            if (ours) deleteFile()
         }
+    }
+
+    override fun deleteIfUnchanged(
+        service: ByteArray,
+        expected: ManifestState,
+    ) {
+        synchronized(lock()) {
+            val stored = read() ?: return
+            if (stored.first.contentEquals(service) && sameState(stored.second, expected)) deleteFile()
+        }
+    }
+
+    private fun deleteFile() {
+        if (!file.delete() && file.exists()) throw IOException("cannot delete the manifest state file")
     }
 
     private fun read(): Pair<ByteArray, ManifestState>? {
         if (!file.exists()) return null
-        if (file.length() > MAX_FILE) throw corrupt()
+        if (file.length() > StateFile.MAX_SIZE) throw StateFile.corrupt()
         return try {
-            decode(file.readBytes())
+            StateFile.decode(file.readBytes())
         } catch (e: EOFException) {
-            throw corrupt().apply { initCause(e) }
+            throw StateFile.corrupt().apply { initCause(e) }
         }
     }
 
-    private fun decode(bytes: ByteArray): Pair<ByteArray, ManifestState> =
+    private companion object {
+        /** One lock per canonical directory path, for the life of the process. */
+        val LOCKS = ConcurrentHashMap<String, Any>()
+        const val FILE_NAME = "envelopeq-manifest-state"
+        const val TEMP_NAME = "envelopeq-manifest-state.tmp"
+    }
+}
+
+/** The contents of the file of a [FileManifestStore]: the service bytes and the state. */
+private object StateFile {
+    const val MAX_SERVICE = 255
+    const val MAX_SIZE = 1L + 1 + MAX_SERVICE + 8 + 8 + 4 + MAX_MANIFEST
+    private const val FORMAT = 1
+
+    fun decode(bytes: ByteArray): Pair<ByteArray, ManifestState> =
         DataInputStream(bytes.inputStream()).use { input ->
             ensure(input.readUnsignedByte() == FORMAT)
             val service = ByteArray(input.readUnsignedByte()).also { input.readFully(it) }
@@ -189,7 +249,7 @@ public class FileManifestStore(
         if (!valid) throw corrupt()
     }
 
-    private fun encode(
+    fun encode(
         service: ByteArray,
         state: ManifestState,
     ): ByteArray {
@@ -207,15 +267,5 @@ public class FileManifestStore(
         return bytes.toByteArray()
     }
 
-    private fun corrupt() = IOException("manifest state file is corrupt")
-
-    private companion object {
-        /** One lock per canonical directory path, for the life of the process. */
-        val LOCKS = ConcurrentHashMap<String, Any>()
-        const val FILE_NAME = "envelopeq-manifest-state"
-        const val TEMP_NAME = "envelopeq-manifest-state.tmp"
-        const val FORMAT = 1
-        const val MAX_SERVICE = 255
-        const val MAX_FILE = 1L + 1 + MAX_SERVICE + 8 + 8 + 4 + MAX_MANIFEST
-    }
+    fun corrupt() = IOException("manifest state file is corrupt")
 }

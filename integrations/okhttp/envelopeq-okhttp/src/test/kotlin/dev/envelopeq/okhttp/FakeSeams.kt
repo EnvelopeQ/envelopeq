@@ -29,7 +29,7 @@ internal class FakeVerifier(
     val recheckCalls = AtomicInteger()
     val storedSeen = mutableListOf<ManifestState?>()
     var failVerify: Boolean = false
-    var signerConfigured: Boolean = true
+    var isConfigured: (ManifestState) -> Boolean = { true }
     var recheckFailure: RuntimeException? = null
 
     /** The serial of a body; counts up by default. */
@@ -51,7 +51,7 @@ internal class FakeVerifier(
         return VerifiedManifest(state, now, now + lifetime)
     }
 
-    override fun isSignerConfigured(stored: ManifestState): Boolean = signerConfigured
+    override fun isSignerConfigured(stored: ManifestState): Boolean = isConfigured(stored)
 
     override fun recheck(
         manifest: VerifiedManifest,

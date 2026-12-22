@@ -35,11 +35,13 @@ internal class ManifestCache(
 
     /** A verified manifest that passes the recheck now; throws if there is none. */
     fun current(): VerifiedManifest {
-        val now = clock.now()
         val usable: VerifiedManifest?
         val flight: CompletableFuture<VerifiedManifest>
         var owner = false
         synchronized(lock) {
+            // Read under the lock: a caller overtaken by a later one would otherwise see a time
+            // before lastAttempt, which looks like a clock that was set back.
+            val now = clock.now()
             usable = cached?.takeIf { passesRecheck(it, now) }
             if (usable != null && !wantsFetch(usable, now)) return usable
             flight = inFlight ?: CompletableFuture<VerifiedManifest>().also {
@@ -120,15 +122,12 @@ internal class ManifestCache(
 
     /** The newest state this client has accepted, for the rollback check (2.3.3 step 8). */
     private fun acceptedState(): ManifestState? {
-        val loaded =
-            store.load(service)?.let { state ->
-                if (verifier.isSignerConfigured(state)) {
-                    state
-                } else {
-                    store.delete(service)
-                    null
-                }
-            }
+        var loaded = store.load(service)
+        if (loaded != null && !verifier.isSignerConfigured(loaded)) {
+            store.deleteIfUnchanged(service, loaded)
+            // Not null if another cache has saved a newer state since the load.
+            loaded = store.load(service)?.takeIf { verifier.isSignerConfigured(it) }
+        }
         // Defence in depth: a store that lost its state or returns an older one must not weaken
         // the rollback check while this process still knows the last accepted manifest.
         val known = synchronized(lock) { cached }?.state?.takeIf { verifier.isSignerConfigured(it) }

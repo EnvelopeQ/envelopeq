@@ -169,7 +169,7 @@ class FileManifestStoreTest {
             )
         for ((case, state) in refused) {
             val saved = runCatching { store.save(service, state) }
-            assertTrue("$case: not refused", saved.exceptionOrNull() is IOException)
+            assertEquals(case, "E305", (saved.exceptionOrNull() as? EnvelopeIOException)?.code)
             assertState(newest, store.load(service))
         }
         store.delete(service)
@@ -182,6 +182,38 @@ class FileManifestStoreTest {
 
     @Test
     fun inMemoryStoreRefusesRollback() = assertRefusesRollback(InMemoryManifestStore())
+
+    private fun assertDeletesOnlyTheExpectedState(store: ManifestStore) {
+        val state = ManifestState(2, 2, payload)
+        store.deleteIfUnchanged(service, state)
+        assertNull("nothing stored", store.load(service))
+        store.save(service, state)
+        store.deleteIfUnchanged(service, ManifestState(1, 2, payload))
+        assertState(state, store.load(service))
+        store.deleteIfUnchanged(service, ManifestState(2, 2, byteArrayOf(1)))
+        assertState(state, store.load(service))
+        store.deleteIfUnchanged("other.example".toByteArray(), state)
+        assertState(state, store.load(service))
+        store.deleteIfUnchanged(service, ManifestState(2, 2, payload))
+        assertNull("deleted", store.load(service))
+    }
+
+    @Test
+    fun fileStoreDeletesOnlyTheExpectedState() =
+        assertDeletesOnlyTheExpectedState(FileManifestStore(folder.newFolder()))
+
+    @Test
+    fun inMemoryStoreDeletesOnlyTheExpectedState() = assertDeletesOnlyTheExpectedState(InMemoryManifestStore())
+
+    @Test
+    fun conditionalDeleteOfACorruptFileFails() {
+        val dir = folder.newFolder()
+        val file = File(dir, "envelopeq-manifest-state").apply { writeBytes(byteArrayOf(1, 0)) }
+        val state = ManifestState(1, 1, payload)
+        val deleted = runCatching { FileManifestStore(dir).deleteIfUnchanged(service, state) }
+        assertTrue("fails closed", deleted.exceptionOrNull() is IOException)
+        assertTrue("the file is kept", file.exists())
+    }
 
     @Test(timeout = 30_000)
     fun instancesOnOneDirectoryDoNotDisturbEachOther() {
