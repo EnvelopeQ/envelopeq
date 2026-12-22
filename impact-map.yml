@@ -88,6 +88,17 @@ jobs:
     run: >-
       cd integrations/okhttp &&
       ./gradlew --no-daemon test lint ktlintCheck detekt
+  kotlin:
+    paths:
+      - bindings/kotlin/**
+      - ffi/**
+      - core/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+    run: >-
+      cd bindings/kotlin &&
+      ./gradlew --no-daemon test lint ktlintCheck detekt assembleRelease verifyAar
   node:
     paths:
       - bindings/node/**
@@ -170,6 +181,15 @@ features:
     tests:
       - "cargo clippy --locked -p envelopeq-ffi --features bindgen --all-targets -- -D warnings"
       - "cargo test --locked --workspace"
+
+  - id: F20-kotlin
+    description: Kotlin binding, build side only - cargo-ndk, generated UniFFI code and AAR, no API yet (T3.2)
+    depends_on: [F13-ffi]
+    paths:
+      - "bindings/kotlin/**"
+    tests:
+      - "cd bindings/kotlin && ./gradlew test lint ktlintCheck detekt assembleRelease verifyAar"
+      - "cd bindings/kotlin && ./gradlew connectedDebugAndroidTest"
 
   - id: F21-okhttp
     description: OkHttp integration for Android - sealing interceptor and manifest cache, no binding yet (T3.3)
