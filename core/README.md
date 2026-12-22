@@ -27,8 +27,9 @@ policy, device signatures.
 - `manifest`: `verify_manifest` runs the client checks of `spec/02-manifest-policy.md` 2.3.3 in
   order (E301 to E307, E309) against the stored `ManifestState`, and returns the state to store.
   The caller fetches the manifest, first deletes the old state when `is_signer_configured` is
-  false, and then stores the new one. Key choice (2.3.4) and the effective policy are not here yet
-  (#15).
+  false, and then stores the new one. `Manifest::choose_key` checks the time again and picks the
+  key to seal to (2.3.4, E308); `Manifest::effective_policy` is the floor combined with the
+  manifest's policy (2.4.2).
 - `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
   with the contract an implementation keeps.
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required

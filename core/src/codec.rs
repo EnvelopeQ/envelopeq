@@ -633,6 +633,7 @@ mod tests {
             (E::ManifestRollback, "E305"),
             (E::ManifestLifetime, "E306"),
             (E::KeyIdMismatch, "E307"),
+            (E::NoUsableKey, "E308"),
             (E::WrongService, "E309"),
             (E::UnencryptedErrorResponse, "E313"),
             (E::MalformedMeta, "E401"),

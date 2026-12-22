@@ -5,7 +5,7 @@
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
 //! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
 //! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key manifest
-//! ([`verify_manifest`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
+//! ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
 //! cryptography comes in later modules.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
@@ -32,7 +32,7 @@ pub use crypto::{RequestContext, Response, open, open_response, seal, seal_respo
 pub use crypto_sig::Signer;
 pub use error::{ConfigError, EnvelopeError, Result};
 pub use interfaces::{Clock, Insert, Partition, ReplayGuard};
-pub use manifest::{MAX_MANIFEST, Manifest, ManifestState, verify_manifest};
+pub use manifest::{MAX_MANIFEST, Manifest, ManifestKey, ManifestState, Policy, verify_manifest};
 pub use rand::{TryCryptoRng, TryRng};
 
 /// Not API: no semver promise. The checks of 3.5 for the vector runner in `tests/`; it goes

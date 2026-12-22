@@ -1,6 +1,9 @@
-//! The key manifest on the client: verification with the stored state (spec 2.3.3).
+//! The key manifest on the client: verification with the stored state (spec 2.3.3), key choice
+//! (2.3.4) and the effective policy (2.4.2).
 
+use core::cmp::Reverse;
 use core::fmt;
+use std::borrow::Cow;
 
 use crate::checks::SKEW;
 use crate::codec::{KEY_ID_LEN, Suite, put_lp};
@@ -15,16 +18,55 @@ const MANIFEST_VERSION: u8 = 0x01;
 const MANIFEST_LABEL: &[u8] = b"envelopeq manifest";
 const KEY_LABEL: &[u8] = b"envelopeq key";
 
-/// The policy fields of 2.4.1 that verification needs. Key choice adds the others (#15).
-struct Policy {
+/// A policy (2.4.1). [`Manifest::effective_policy`] is the one a client uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    suites: Cow<'static, [Suite]>,
+    min_version: u8,
+    max_envelope_size: u32,
     max_lifetime: u32,
 }
 
 impl Policy {
     /// The floor of 2.4.2 for format version 1.
-    const FLOOR: Self = Self {
+    pub const FLOOR: Self = Self {
+        suites: Cow::Borrowed(&[Suite::XWingSha256Aes256Gcm]),
+        min_version: 1,
+        max_envelope_size: 1_048_576,
         max_lifetime: 2_592_000,
     };
+
+    /// The suites that may be used. Empty if the manifest allows none of the floor's.
+    pub fn suites(&self) -> &[Suite] {
+        &self.suites
+    }
+
+    /// The lowest envelope format version that may be used.
+    pub fn min_version(&self) -> u8 {
+        self.min_version
+    }
+
+    /// The largest request envelope, in bytes: the limit to pass to [`seal`](crate::seal).
+    pub fn max_envelope_size(&self) -> u32 {
+        self.max_envelope_size
+    }
+
+    /// The longest allowed lifetime of a manifest, in seconds.
+    pub fn max_lifetime(&self) -> u32 {
+        self.max_lifetime
+    }
+
+    /// The effective policy of 2.4.2: per field the stricter one of the floor and `self`.
+    fn with_floor(&self) -> Self {
+        let floor = Self::FLOOR;
+        let both = floor.suites.iter().filter(|s| self.suites.contains(s));
+        Self {
+            suites: both.copied().collect(),
+            min_version: self.min_version.max(floor.min_version),
+            max_envelope_size: self.max_envelope_size.min(floor.max_envelope_size),
+            max_lifetime: self.max_lifetime.min(floor.max_lifetime),
+        }
+    }
 }
 
 /// What the client stores for a service after it accepts a manifest (2.3.3). The core does no
@@ -33,7 +75,9 @@ impl Policy {
 ///
 /// The fields are not checked against each other. The caller stores them together, atomically,
 /// and treats a state it cannot read back whole as a storage error. With a damaged payload,
-/// `serial` and `issued_at` still count, unless it names a signer that is not configured.
+/// `serial` and `issued_at` still count, unless it names a signer that is not configured. The
+/// genuine manifest can then fail with E305 until its `serial` rises. Never delete a state
+/// because of E304 or E305: that switches off the rollback check. Reset it only explicitly.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ManifestState {
     /// `serial` of the manifest.
@@ -49,12 +93,13 @@ impl ManifestState {
     /// absent, and 2.3.3 requires the caller to delete it, also when the new manifest then
     /// fails: otherwise it would come back if that signer is configured again.
     ///
-    /// Also true for a payload too short to name its signer: that is damaged storage, not a
-    /// removed signer, and must not switch off the rollback check.
+    /// Also true for a payload that is too short to name its signer or has another version byte:
+    /// that is damaged storage, not a removed signer, and must not switch off the rollback check.
     pub fn is_signer_configured(&self, signers: &[Signer]) -> bool {
-        self.payload
-            .get(1..17)
-            .is_none_or(|id| signers.iter().any(|s| s.id() == id))
+        match self.payload.split_first_chunk::<17>() {
+            Some(([MANIFEST_VERSION, id @ ..], _)) => signers.iter().any(|s| s.id() == id),
+            _ => true,
+        }
     }
 }
 
@@ -72,12 +117,83 @@ impl fmt::Debug for ManifestState {
 #[derive(Debug, Clone)]
 pub struct Manifest {
     state: ManifestState,
+    expires_at: u64,
+    policy: Policy,
+    /// In the order of the manifest, without the keys of a suite that is not in 1.2.
+    keys: Vec<ManifestKey>,
 }
 
 impl Manifest {
     /// The state to store for the service, in place of any older one.
     pub fn state(&self) -> &ManifestState {
         &self.state
+    }
+
+    /// The end of the manifest's validity, Unix seconds. The caller fetches a new manifest before
+    /// it (2.3.4).
+    pub fn expires_at(&self) -> u64 {
+        self.expires_at
+    }
+
+    /// The effective policy: the floor and the policy of this manifest, the stricter one per
+    /// field (2.4.2).
+    pub fn effective_policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// The key to seal to at `now` (2.3.4): of the usable keys the one with the greatest
+    /// `not_before`, and the first of them on a tie. `format_version` is the envelope version
+    /// the client seals with, [`VERSION`](crate::VERSION).
+    ///
+    /// It first repeats steps 6 and 7 of 2.3.3, so call it before every seal and do not keep
+    /// the key.
+    ///
+    /// Errors: E304 if the manifest is not valid at `now`, E306 if its lifetime is too long,
+    /// E308 if no key is usable. The request then fails; it is never sent without an envelope.
+    pub fn choose_key(&self, now: u64, format_version: u8) -> Result<&ManifestKey> {
+        let issued_at = self.state.issued_at;
+        check_time(issued_at, self.expires_at, &self.policy, now)?;
+        if format_version < self.policy.min_version {
+            return Err(EnvelopeError::NoUsableKey);
+        }
+        self.keys
+            .iter()
+            .filter(|k| {
+                self.policy.suites.contains(&k.suite)
+                    && k.not_before <= now.saturating_add(SKEW)
+                    && now <= k.not_after + SKEW
+            })
+            // The first of equal minimums; `max_by_key` returns the last maximum.
+            .min_by_key(|k| Reverse(k.not_before))
+            .ok_or(EnvelopeError::NoUsableKey)
+    }
+}
+
+/// A server key of a verified manifest, from [`Manifest::choose_key`]. The first three fields
+/// are what [`seal`](crate::seal) takes. `Debug` prints the length of the public key only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ManifestKey {
+    /// The public key of the suite's KEM.
+    pub public_key: Vec<u8>,
+    /// The ID of the key (2.2).
+    pub key_id: [u8; KEY_ID_LEN],
+    /// The suite the key is for.
+    pub suite: Suite,
+    /// Start of the key's validity, Unix seconds.
+    pub not_before: u64,
+    /// End of the key's validity, Unix seconds.
+    pub not_after: u64,
+}
+
+impl fmt::Debug for ManifestKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ManifestKey")
+            .field("public_key_len", &self.public_key.len())
+            .field("key_id", &self.key_id)
+            .field("suite", &self.suite)
+            .field("not_before", &self.not_before)
+            .field("not_after", &self.not_after)
+            .finish()
     }
 }
 
@@ -95,7 +211,8 @@ impl Manifest {
 /// It loads, verifies, deletes and stores under one lock per service: otherwise a slower call
 /// can put an older manifest over a newer one.
 ///
-/// A success holds for `now` only: 2.3.4 requires steps 6 and 7 again before every seal.
+/// A success holds for `now` only: [`Manifest::choose_key`] repeats steps 6 and 7 before every
+/// seal (2.3.4).
 ///
 /// ```
 /// use envelopeq_core::{EnvelopeError, verify_manifest};
@@ -147,19 +264,12 @@ fn check_payload(
     if p.service != service {
         return Err(EnvelopeError::WrongService);
     }
-    // Step 6. `now` is not bounded, so the sum saturates; the times of `p` are below 2^63.
-    let latest = now.saturating_add(SKEW);
-    if p.issued_at > latest
-        || now > p.expires_at + SKEW
-        || stored.is_some_and(|s| latest < s.issued_at)
-    {
+    // Step 6 for the stored manifest, then steps 6 and 7 for this one.
+    if stored.is_some_and(|s| now.saturating_add(SKEW) < s.issued_at) {
         return Err(EnvelopeError::ManifestNotValidNow);
     }
-    // Step 7, with the effective `max_lifetime` of 2.4.2.
-    let max_lifetime = p.policy.max_lifetime.min(Policy::FLOOR.max_lifetime);
-    if p.expires_at - p.issued_at > u64::from(max_lifetime) {
-        return Err(EnvelopeError::ManifestLifetime);
-    }
+    let policy = p.policy.with_floor();
+    check_time(p.issued_at, p.expires_at, &policy, now)?;
     // Step 8.
     if stored.is_some_and(|s| {
         p.serial < s.serial || (p.serial == s.serial && payload != s.payload.as_slice())
@@ -179,7 +289,22 @@ fn check_payload(
             issued_at: p.issued_at,
             payload: payload.to_vec(),
         },
+        expires_at: p.expires_at,
+        policy,
+        keys: p.keys.iter().filter_map(Key::known).collect(),
     })
+}
+
+/// Steps 6 and 7 of 2.3.3 without the stored state, with the effective `policy` (2.4.2).
+fn check_time(issued_at: u64, expires_at: u64, policy: &Policy, now: u64) -> Result<()> {
+    // `now` is not bounded, so the sum saturates; the times of a manifest are below 2^63.
+    if issued_at > now.saturating_add(SKEW) || now > expires_at + SKEW {
+        return Err(EnvelopeError::ManifestNotValidNow);
+    }
+    if expires_at - issued_at > u64::from(policy.max_lifetime) {
+        return Err(EnvelopeError::ManifestLifetime);
+    }
+    Ok(())
 }
 
 /// `key_id` of 2.2. `service` is within the bounds of 2.3.1.
@@ -199,6 +324,7 @@ struct Payload<'a> {
     serial: u64,
     issued_at: u64,
     expires_at: u64,
+    /// As sent, without the suites that are not in 1.2.
     policy: Policy,
     keys: Vec<Key<'a>>,
 }
@@ -207,7 +333,22 @@ struct Key<'a> {
     key_id: &'a [u8; KEY_ID_LEN],
     /// The suite IDs as sent: a suite that is not in 1.2 is not an error.
     suite: &'a [u8; 6],
+    not_before: u64,
+    not_after: u64,
     public_key: &'a [u8],
+}
+
+impl Key<'_> {
+    /// The key to keep, or `None` if its suite is not in 1.2.
+    fn known(&self) -> Option<ManifestKey> {
+        Some(ManifestKey {
+            public_key: self.public_key.to_vec(),
+            key_id: *self.key_id,
+            suite: suite_of(self.suite)?,
+            not_before: self.not_before,
+            not_after: self.not_after,
+        })
+    }
 }
 
 impl<'a> Payload<'a> {
@@ -219,12 +360,16 @@ impl<'a> Payload<'a> {
         let serial = u64::from_be_bytes(*r.take()?);
         let issued_at = r.time()?;
         let expires_at = r.time()?;
+        let mut suites = Vec::new();
         for _ in 0..r.count()? {
-            r.take::<6>()?;
+            suites.extend(suite_of(r.take()?));
         }
-        // `min_version` and `max_envelope_size` have no bounds here.
-        r.take::<5>()?;
+        // The numbers have no bounds here.
+        let [min_version] = *r.take()?;
         let policy = Policy {
+            suites: suites.into(),
+            min_version,
+            max_envelope_size: u32::from_be_bytes(*r.take()?),
             max_lifetime: u32::from_be_bytes(*r.take()?),
         };
         let mut keys: Vec<Key<'a>> = Vec::new();
@@ -243,6 +388,8 @@ impl<'a> Payload<'a> {
             keys.push(Key {
                 key_id,
                 suite,
+                not_before,
+                not_after,
                 public_key,
             });
         }
@@ -329,6 +476,13 @@ mod tests {
         serde_json::from_str(include_str!("../../test-vectors/v1/manifest.json")).unwrap()
     }
 
+    fn ids(s: Suite) -> Vec<u8> {
+        [s.kem_id(), s.kdf_id(), s.aead_id()]
+            .iter()
+            .flat_map(|id| id.to_be_bytes())
+            .collect()
+    }
+
     fn signers(list: &Value) -> Vec<Signer> {
         let signer = |s: &Value| {
             Signer::new(&hex(&s["ecdsa_public_key"]), &hex(&s["mldsa_public_key"])).unwrap()
@@ -342,7 +496,9 @@ mod tests {
         service: Vec<u8>,
         issued_at: u64,
         expires_at: u64,
-        suites: usize,
+        suites: Vec<[u8; 6]>,
+        min_version: u8,
+        max_envelope_size: u32,
         max_lifetime: u32,
         keys: Vec<DraftKey>,
     }
@@ -372,7 +528,9 @@ mod tests {
             service: SERVICE.to_vec(),
             issued_at: NOW,
             expires_at: NOW + DAY,
-            suites: 1,
+            suites: vec![XWING],
+            min_version: 1,
+            max_envelope_size: 1_048_576,
             max_lifetime: u32::MAX,
             keys: vec![key(XWING, 1216)],
         };
@@ -387,9 +545,10 @@ mod tests {
             for t in [7, self.issued_at, self.expires_at] {
                 out.extend(t.to_be_bytes());
             }
-            out.push(self.suites as u8);
-            out.extend(XWING.repeat(self.suites));
-            out.extend([1, 0, 16, 0, 0]);
+            out.push(self.suites.len() as u8);
+            out.extend(self.suites.concat());
+            out.push(self.min_version);
+            out.extend(self.max_envelope_size.to_be_bytes());
             out.extend(self.max_lifetime.to_be_bytes());
             out.push(self.keys.len() as u8);
             for k in &self.keys {
@@ -407,6 +566,11 @@ mod tests {
         fn check(&self, now: u64, stored: Option<&ManifestState>) -> Option<E> {
             check_payload(&self.encode(), SERVICE, now, stored).err()
         }
+
+        /// The manifest, verified at `NOW`.
+        fn manifest(&self) -> Manifest {
+            check_payload(&self.encode(), SERVICE, NOW, None).unwrap()
+        }
     }
 
     fn state(serial: u64, issued_at: u64, payload: Vec<u8>) -> ManifestState {
@@ -417,13 +581,13 @@ mod tests {
         }
     }
 
-    /// Runs every vector (5.5). E308 is key choice (2.3.4), which is not here yet: those
-    /// manifests, like the ones with a `key_id`, must verify.
+    /// Runs every vector (5.5): verification, then key choice and the effective policy.
     #[test]
     fn manifest_vectors() {
         let file = file();
         let signers = signers(&file["signers"]);
         let service = file["service"].as_str().unwrap().as_bytes();
+        let version = u8::try_from(file["format_version"].as_u64().unwrap()).unwrap();
         let mut counts = BTreeMap::new();
         for v in file["vectors"].as_array().unwrap() {
             let id = v["id"].as_str().unwrap();
@@ -441,13 +605,40 @@ mod tests {
                 e => e.as_str().unwrap(),
             };
             *counts.entry(want).or_insert(0) += 1;
-            match verify_manifest(&body, &signers, service, now, stored.as_ref()) {
-                Err(e) => assert_eq!(e.code(), want, "{id}"),
-                Ok(m) => {
-                    assert!(matches!(want, "ok" | "E308"), "{id}: verified, not {want}");
-                    let payload = &body[..body.len() - SIG_LEN];
-                    assert!(m.state().payload == payload, "{id}: payload");
+            let m = match verify_manifest(&body, &signers, service, now, stored.as_ref()) {
+                Err(e) => {
+                    assert_eq!(e.code(), want, "{id}");
+                    assert_ne!(want, "E308", "{id}: must verify, then fail at key choice");
+                    continue;
                 }
+                Ok(m) => m,
+            };
+            let payload = &body[..body.len() - SIG_LEN];
+            assert!(m.state().payload == payload, "{id}: payload");
+            let key = match m.choose_key(now, version) {
+                Err(e) => {
+                    assert_eq!((e.code(), want), ("E308", "E308"), "{id}");
+                    continue;
+                }
+                Ok(key) => key,
+            };
+            assert_eq!(want, "ok", "{id}: chose a key");
+            assert_eq!(key.key_id, *hex(&v["expected"]["key_id"]), "{id}");
+            let (got, policy) = (m.effective_policy(), &v["expected"]["policy"]);
+            let suites: Vec<_> = got.suites().iter().map(|s| ids(*s)).collect();
+            let want: Vec<_> = policy["suites"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(hex)
+                .collect();
+            assert_eq!(suites, want, "{id}");
+            for (name, got) in [
+                ("min_version", u32::from(got.min_version())),
+                ("max_envelope_size", got.max_envelope_size()),
+                ("max_lifetime", got.max_lifetime()),
+            ] {
+                assert_eq!(policy[name], got, "{id}: {name}");
             }
         }
         let want = [
@@ -496,9 +687,9 @@ mod tests {
         };
         for (name, d, want) in [
             ("valid", with(|_| ()), None),
-            ("no suites", with(|d| d.suites = 0), bad),
-            ("16 suites", with(|d| d.suites = 16), None),
-            ("17 suites", with(|d| d.suites = 17), bad),
+            ("no suites", with(|d| d.suites.clear()), bad),
+            ("16 suites", with(|d| d.suites = vec![XWING; 16]), None),
+            ("17 suites", with(|d| d.suites = vec![XWING; 17]), bad),
             ("no keys", with(|d| d.keys.clear()), bad),
             ("16 keys", with(|d| d.keys = keys(16)), None),
             ("17 keys", with(|d| d.keys = keys(17)), bad),
@@ -675,10 +866,111 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_filled_state_still_counts() {
+        let configured = signers(&file()["signers"]);
+        assert!(state(8, NOW, vec![0; 100]).is_signer_configured(&configured));
+        assert!(!state(8, NOW, vec![1; 100]).is_signer_configured(&configured));
+    }
+
+    #[test]
+    fn effective_policy_is_never_weaker_than_the_floor() {
+        let policy = |min_version, max_envelope_size, max_lifetime| {
+            let d = with(|d| {
+                d.min_version = min_version;
+                d.max_envelope_size = max_envelope_size;
+                d.max_lifetime = max_lifetime;
+            });
+            let m = d.manifest();
+            let p = m.effective_policy();
+            (p.min_version(), p.max_envelope_size(), p.max_lifetime())
+        };
+        let floor = (1, 1_048_576, 2_592_000);
+        assert_eq!(policy(0, u32::MAX, u32::MAX), floor);
+        assert_eq!(policy(1, 1_048_577, 2_592_001), floor);
+        assert_eq!(policy(2, 1_048_575, 2_591_999), (2, 1_048_575, 2_591_999));
+
+        let suites = |suites: Vec<[u8; 6]>| {
+            let m = with(|d| d.suites = suites).manifest();
+            m.effective_policy().suites().to_vec()
+        };
+        let xwing = [Suite::XWingSha256Aes256Gcm];
+        assert_eq!(suites(vec![OTHER, XWING, XWING]), xwing);
+        assert_eq!(suites(vec![OTHER]), []);
+    }
+
+    #[test]
+    fn choose_key_takes_the_greatest_not_before_then_the_first() {
+        // Every key has other bytes, so the chosen one is known by its first byte.
+        let keys = |list: &[([u8; 6], u64)]| {
+            let keys = list
+                .iter()
+                .zip(1..)
+                .map(|(&(suite, not_before), n)| DraftKey {
+                    not_before,
+                    public_key: vec![n; 1216],
+                    ..key(suite, 0)
+                });
+            let m = with(|d| d.keys = keys.collect()).manifest();
+            m.choose_key(NOW, 1).map(|k| k.public_key[0])
+        };
+        let none = Err(E::NoUsableKey);
+        assert_eq!(keys(&[(XWING, NOW - 2), (XWING, NOW - 1)]), Ok(2));
+        assert_eq!(keys(&[(XWING, NOW - 1), (XWING, NOW - 2)]), Ok(1));
+        let tie = [(XWING, NOW - 2), (XWING, NOW), (XWING, NOW)];
+        assert_eq!(keys(&tie), Ok(2));
+        // A newer key that is not usable does not hide an older one.
+        assert_eq!(keys(&[(XWING, NOW), (XWING, NOW + 301)]), Ok(1));
+        assert_eq!(keys(&[(XWING, NOW - 1), (OTHER, NOW)]), Ok(1));
+        assert_eq!(keys(&[(OTHER, NOW)]), none);
+    }
+
+    #[test]
+    fn choose_key_bounds() {
+        let none = Some(E::NoUsableKey);
+        let choose = |d: &Draft, now, version| d.manifest().choose_key(now, version).err();
+        for (from, to, want) in [
+            (NOW + 300, NOW + DAY, None),
+            (NOW + 301, NOW + DAY, none),
+            (NOW - DAY, NOW - 300, None),
+            (NOW - DAY, NOW - 301, none),
+        ] {
+            let d = with(|d| (d.keys[0].not_before, d.keys[0].not_after) = (from, to));
+            assert_eq!(choose(&d, NOW, 1), want, "{from} {to}");
+        }
+        let v2 = with(|d| d.min_version = 2);
+        assert_eq!(choose(&v2, NOW, 1), none);
+        assert_eq!(choose(&v2, NOW, 2), None);
+        // The floor's `min_version` holds when the manifest's is lower.
+        assert_eq!(choose(&with(|d| d.min_version = 0), NOW, 0), none);
+        // The key's suite is known, but the manifest does not allow it.
+        assert_eq!(choose(&with(|d| d.suites = vec![OTHER]), NOW, 1), none);
+    }
+
+    #[test]
+    fn choose_key_checks_the_manifest_time_again() {
+        let late = Some(E::ManifestNotValidNow);
+        // The key outlives the manifest, so only the manifest can fail.
+        let d = with(|d| (d.keys[0].not_before, d.keys[0].not_after) = (1, MAX_TIME));
+        let m = d.manifest();
+        for (now, want) in [
+            (NOW + DAY + 300, None),
+            (NOW + DAY + 301, late),
+            (NOW - 300, None),
+            (NOW - 301, late),
+            (u64::MAX, late),
+        ] {
+            assert_eq!(m.choose_key(now, 1).err(), want, "{now}");
+        }
+    }
+
+    #[test]
     fn the_new_state_is_returned_and_debug_is_short() {
         let payload = with(|_| ()).encode();
         let m = check_payload(&payload, SERVICE, NOW, None).unwrap();
         assert!(*m.state() == state(7, NOW, payload));
-        assert!(format!("{m:?}").len() < 150);
+        assert_eq!(m.expires_at(), NOW + DAY);
+        assert!(format!("{:?}", m.state()).len() < 100);
+        // The key alone has 1216 bytes.
+        assert!(format!("{m:?}").len() < 600);
     }
 }
