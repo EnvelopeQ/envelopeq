@@ -3,13 +3,16 @@ const assert = require("node:assert/strict");
 const { readdirSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
+const { parseTriple } = require("@napi-rs/cli");
 
 const npm = path.join(__dirname, "..", "npm");
 const pkg = require("../package.json");
 
 test("every target has a private platform package for its prebuild", () => {
   const dirs = readdirSync(npm);
-  assert.equal(dirs.length, pkg.napi.targets.length);
+  // The CLI's own mapping, so a swapped target fails and not only a missing one.
+  const expected = pkg.napi.targets.map((target) => parseTriple(target).platformArchABI);
+  assert.deepEqual(dirs.sort(), expected.sort());
   for (const dir of dirs) {
     const platform = require(path.join(npm, dir, "package.json"));
     assert.equal(platform.name, `${pkg.name}-${dir}`);
