@@ -190,6 +190,31 @@ test("a table entry must name real rows, give reasons and leave something to run
   assert.throws(() => check(report({ results: [] }), entry({ leftOut: all })), /demo: no check left/);
 });
 
+test("a pending item must name a row that is run, an issue and a count", () => {
+  const item = { issue: 15, group: "manifest", check: "verify", count: 1 };
+  const bad = [
+    [{ check: "verfy" }, /demo: unknown row manifest\/verfy/],
+    [{ check: "verfy", count: 0 }, /demo: unknown row manifest\/verfy/],
+    [{ group: "request", check: "unencrypted_error" }, /demo: pending row request\/unencrypted_error is left out/],
+    ...[0, -1, 1.5, "1", undefined].flatMap((n) => [
+      [{ count: n }, /demo: count of pending row manifest\/verify must be a positive integer/],
+      [{ issue: n }, /demo: issue of pending row manifest\/verify must be a positive integer/],
+    ]),
+  ];
+  for (const [change, message] of bad) {
+    // Without a report, as in the table test below, and before the comparison with one.
+    for (const r of [null, report()]) {
+      assert.throws(() => check(r, entry({ pending: [{ ...item, ...change }] })), message);
+    }
+  }
+});
+
+test("a table entry must have both lists", () => {
+  for (const list of ["leftOut", "pending"]) {
+    assert.throws(() => check(null, entry({ [list]: undefined })), new RegExp(`demo: ${list} must be a list`));
+  }
+});
+
 test("every entry of the language table is valid", () => {
   for (const [name, e] of Object.entries(LANGUAGES)) {
     checkReport({ name, entry: e, vectors: loadVectors(), report: null }); // throws on a bad entry
@@ -240,8 +265,11 @@ test("a command that cannot start exits 1", () => {
 
 test("a mistake in the table entry throws before the command runs", () => {
   const leftOut = [{ group: "request", check: "opne", reason }];
+  const typo = [{ issue: 15, group: "manifest", check: "verfy", count: 1 }];
   // The command writes no report: without the early check this would return 1 and not throw.
   assert.throws(() => run("", { extra: { leftOut } }), /demo: unknown row request\/opne/);
+  assert.throws(() => run("", { extra: { pending: typo } }), /demo: unknown row manifest\/verfy/);
+  assert.throws(() => run("", { extra: { pending: undefined } }), /demo: pending must be a list/);
 });
 
 test("a missing or broken report exits 1 and is not printed", () => {

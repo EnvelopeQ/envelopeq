@@ -61,10 +61,23 @@ export function deriveChecks(vectors) {
 function requiredChecks(name, entry, vectors) {
   const rows = new Set(CHECKS.map(rowOf));
   const leftOut = new Set();
+  for (const list of ["leftOut", "pending"]) {
+    if (!Array.isArray(entry[list])) throw new Error(`${name}: ${list} must be a list`);
+    for (const item of entry[list]) {
+      if (!rows.has(rowOf(item))) throw new Error(`${name}: unknown row ${rowOf(item)}`);
+    }
+  }
   for (const item of entry.leftOut) {
-    if (!rows.has(rowOf(item))) throw new Error(`${name}: unknown row ${rowOf(item)}`);
     if (!item.reason) throw new Error(`${name}: no reason for leaving out ${rowOf(item)}`);
     leftOut.add(rowOf(item));
+  }
+  for (const item of entry.pending) {
+    if (leftOut.has(rowOf(item))) throw new Error(`${name}: pending row ${rowOf(item)} is left out`);
+    for (const field of ["issue", "count"]) {
+      if (!Number.isInteger(item[field]) || item[field] < 1) {
+        throw new Error(`${name}: ${field} of pending row ${rowOf(item)} must be a positive integer`);
+      }
+    }
   }
   const required = deriveChecks(vectors).filter((c) => !leftOut.has(rowOf(c)));
   if (required.length === 0) throw new Error(`${name}: no check left`);

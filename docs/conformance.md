@@ -100,7 +100,8 @@ mistake in the language table or an I/O error is exit code 2.
      runner must not report these checks.
    - `pending` lists the `not_implemented` results by issue. The counts must match exactly in
      both directions, so the PR that implements a check also lowers its count.
-     Only the counts are compared, so do not swap one pending vector for another.
+     Only the counts are compared, so do not swap one pending vector for another. Remove an
+     item when its count reaches 0: an item needs a count of at least 1.
 3. Run `scripts/conformance <language>` in the CI job of that language, through `run` in
    `impact-map.yml`.
 4. Break one expected value in a local copy of a vector, and check that the runner reports a
