@@ -21,6 +21,9 @@ policy, device signatures.
   Every open failure is E201 and takes the same steps (2.5). Seal and open of the response
   (1.4.2 to 1.4.4) with HKDF and AES-256-GCM through the same crate: the client checks run
   in the order of 1.4.4 (E313, E108, E110, E109, E107, E106) and every open failure is E202.
+- `crypto_sig`: the keys of a manifest signer with their `signer_id`
+  (`spec/02-manifest-policy.md` 2.2), and the check of an ECDSA P-256 and ML-DSA-65 signature
+  pair (2.3.2). A bad signer key is a `ConfigError`.
 - `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
   with the contract an implementation keeps.
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required
@@ -28,7 +31,8 @@ policy, device signatures.
   runs them in order (#23); the device signature (step 4) is #18.
 - `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
   short fixed text that never contains input bytes. `problem()` gives the status and
-  plaintext of the encrypted error response (3.8).
+  plaintext of the encrypted error response (3.8). `ConfigError`, without a code, is for a
+  configuration that is not valid.
 
 ## Fuzzing
 

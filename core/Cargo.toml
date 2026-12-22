@@ -14,6 +14,10 @@ workspace = true
 hpke-rs = { version = "=0.8.1", default-features = false, features = ["libcrux-no-sys-rng"] }
 hpke-rs-crypto = { version = "=0.8.0", default-features = false }
 hpke-rs-libcrux = { version = "=0.8.1", default-features = false }
+# Signature verification and SHA-256 for the IDs of 2.2, exact pins, no RNG.
+libcrux-ecdsa = { version = "=0.0.10", default-features = false }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+libcrux-sha2 = "=0.0.10"
 rand = { version = "0.10", default-features = false }
 thiserror = "2.0.21"
 zeroize = "1"

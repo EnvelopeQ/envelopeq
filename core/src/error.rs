@@ -157,6 +157,14 @@ impl EnvelopeError {
     }
 }
 
+/// The caller's configuration is not valid, for example a [`Signer`](crate::Signer) key.
+///
+/// It is found when the configuration is loaded, not in a request or a response, so it has no
+/// spec code (2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("invalid configuration")]
+pub struct ConfigError;
+
 /// Result with [`EnvelopeError`].
 pub type Result<T> = core::result::Result<T, EnvelopeError>;
 
