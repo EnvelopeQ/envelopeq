@@ -10,6 +10,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.Buffer
 import okio.BufferedSink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,7 +156,77 @@ class EnvelopeRequestTest {
         assertEquals("E308", fixture.failingCode("seal"))
         codec.sealFailure = IllegalStateException("test")
         assertFalse("no spec code", fixture.failure("seal, not IO") is EnvelopeIOException)
+        codec.sealFailure = Exception("test, a checked type as a binding may throw")
+        assertFalse("no spec code", fixture.failure("seal, checked") is EnvelopeIOException)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun plaintextCopyIsOverwritten() {
+        // Spec 1.7 rule 1, for a body of several okio segments, after a seal and a failed seal.
+        val body = ByteArray(20_000) { 0x33 }
+        val request = request("/p").post(body.toRequestBody()).build()
+        server.enqueue(envelopeResponse())
+        fixture.execute(request).close()
+        assertTrue("sealed as given", body.contentEquals(codec.sealed.single().body))
+        codec.sealFailure = EnvelopeIOException("E308", "test")
+        fixture.failure("seal", request = request)
+        assertEquals(2, codec.sealed.size)
+        assertTrue("overwritten", codec.sealed.all { call -> call.givenBody.all { it == 0.toByte() } })
+        assertTrue("the app's body is not changed", body.all { it == 0x33.toByte() })
+    }
+
+    @Test
+    fun takeAndClearOverwritesTheBuffer() {
+        val buffer = Buffer().write(ByteArray(20_000) { 0x33 })
+        val segments = mutableListOf<ByteArray>()
+        buffer.readUnsafe().use { cursor -> while (cursor.next() != -1) segments += cursor.data!! }
+        assertEquals("bytes taken", 20_000, buffer.takeAndClear().count { it == 0x33.toByte() })
+        assertEquals("buffer is empty", 0L, buffer.size)
+        assertTrue("segments", segments.size > 1 && segments.all { s -> s.none { it == 0x33.toByte() } })
+    }
+
+    @Test
+    fun bodyThatCannotFitAnEnvelopeIsE102AndNotReadWhole() {
+        var written = 0L
+        val endless =
+            object : RequestBody() {
+                override fun contentType(): MediaType? = null
+
+                override fun writeTo(sink: BufferedSink) {
+                    val chunk = ByteArray(10_000)
+                    while (written < 100_000_000) {
+                        sink.write(chunk)
+                        written += chunk.size
+                    }
+                }
+            }
+        val e = fixture.failure("too large", request = request("/p").post(endless).build())
+        assertEquals("E102", (e as? EnvelopeIOException)?.code)
+        assertTrue("stops at the limit", written <= MAX_ENVELOPE + 20_000)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun contentTypeIsBoundAsItIsSent() {
+        // OkHttp trims a header value; the server binds what it receives (1.3.3).
+        server.enqueue(envelopeResponse())
+        val body = ByteArray(1).toRequestBody("application/json; ".toMediaType())
+        fixture.execute(request("/p").post(body).build()).close()
+        assertEquals(server.takeRequest().getHeader("EnvelopeQ-Content-Type"), codec.sealed.single().contentType)
+    }
+
+    @Test
+    fun requestWithAContentEncodingIsNotSent() {
+        val request =
+            fixture
+                .post()
+                .newBuilder()
+                .header("Content-Encoding", "gzip")
+                .build()
+        fixture.failure("gzip request", request = request)
+        assertEquals(0, server.requestCount)
+        assertEquals(0, codec.sealed.size)
     }
 
     @Test

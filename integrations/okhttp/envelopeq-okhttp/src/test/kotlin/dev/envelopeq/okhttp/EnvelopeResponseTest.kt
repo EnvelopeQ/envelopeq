@@ -3,6 +3,7 @@ package dev.envelopeq.okhttp
 import dev.envelopeq.okhttp.InterceptorFixture.Companion.envelopeResponse
 import dev.envelopeq.okhttp.InterceptorFixture.Companion.problem
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +57,41 @@ class EnvelopeResponseTest {
         assertEquals(type, call.head.envelopeqContentType)
         assertEquals("the whole body", 64, call.body.size)
         assertTrue("network response closed", probe.closed.get())
+    }
+
+    @Test
+    fun openedPlaintextCopyIsOverwritten() {
+        server.enqueue(envelopeResponse())
+        fixture.execute().use { response ->
+            assertTrue("overwritten", codec.returned!!.all { it == 0.toByte() })
+            assertTrue("the app gets the plaintext", codec.plaintext.contentEquals(response.body!!.bytes()))
+        }
+    }
+
+    @Test
+    fun contextIsClosedWhateverHappensAfterTheSeal() {
+        server.enqueue(envelopeResponse())
+        fixture.execute().close()
+        server.enqueue(envelopeResponse().setHeader("Content-Type", "text/html"))
+        fixture.failure("E108")
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        fixture.failure("no response")
+        assertEquals(listOf(true, true, true), codec.sealed.map { it.closed.get() })
+    }
+
+    @Test
+    fun chunkedFramingIsNotPassedOn() {
+        server.enqueue(chunked(100))
+        fixture.execute().use { response ->
+            assertNull(response.header("Transfer-Encoding"))
+            assertEquals("6", response.header("Content-Length"))
+        }
+    }
+
+    @Test
+    fun problemCutShortIsE313() {
+        server.enqueue(problem(500).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertEquals("E313", fixture.failingCode("cut short"))
     }
 
     @Test

@@ -6,6 +6,12 @@ import okio.BufferedSource
 /** Largest manifest the client accepts, in bytes (spec 2.1, `MAX_MANIFEST`). */
 internal const val MAX_MANIFEST: Int = 65_536
 
+/**
+ * Largest request envelope that any policy allows, in bytes (1.3.5 step 2). The codec checks the
+ * effective `max_envelope_size` of the manifest (2.4.2).
+ */
+internal const val MAX_ENVELOPE: Long = 1_048_576
+
 /** Default largest response body the client reads, in bytes (1.4.4 step 3). */
 internal const val DEFAULT_MAX_RESPONSE_SIZE: Long = 16_777_216
 

@@ -66,10 +66,13 @@ internal fun interface Clock {
     }
 }
 
-/** A sealed request: the envelope, and the context that opens its response. */
+/**
+ * A sealed request: the envelope, and the context that opens its response. The context holds
+ * secrets; closing it destroys them (1.7 rule 1) and must not throw.
+ */
 internal class Sealed(
     val envelope: ByteArray,
-    val context: Any,
+    val context: AutoCloseable,
 )
 
 /**
@@ -94,7 +97,9 @@ internal enum class ResponseKind {
 
 /**
  * Seal and open of one service. Replaced by the binding call in the follow-up of #25. Every
- * failure with a spec code is an [EnvelopeIOException].
+ * failure with a spec code is an [EnvelopeIOException]. No exception text carries a key, a body
+ * or an envelope (1.7 rule 2). The caller owns the arrays it passes and gets, and overwrites the
+ * plaintext ones after the call.
  */
 internal interface EnvelopeCodec {
     /**
@@ -118,7 +123,7 @@ internal interface EnvelopeCodec {
      * one; its [body] has at most [MAX_PROBLEM_READ] bytes.
      */
     fun open(
-        context: Any,
+        context: AutoCloseable,
         head: ResponseHead,
         body: ByteArray,
     ): ByteArray

@@ -10,14 +10,21 @@ import okio.buffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** What the interceptor gave to `seal`. */
+/** What the interceptor gave to `seal`; also the context of the sealed request. */
 internal class SealCall(
     val manifest: VerifiedManifest,
     val method: String,
     val target: String,
     val contentType: String?,
-    val body: ByteArray,
-)
+    /** The array itself, which the interceptor overwrites after the seal. */
+    val givenBody: ByteArray,
+) : AutoCloseable {
+    /** The body as it was during the seal. */
+    val body: ByteArray = givenBody.copyOf()
+    val closed = AtomicBoolean()
+
+    override fun close() = closed.set(true)
+}
 
 /** What the interceptor gave to `open`. */
 internal class OpenCall(
@@ -43,6 +50,9 @@ internal class FakeCodec : EnvelopeCodec {
     var openProblems: Boolean = false
     var plaintext: ByteArray = "opened".toByteArray()
 
+    /** The array that the last [open] returned, which the interceptor overwrites. */
+    var returned: ByteArray? = null
+
     override fun seal(
         manifest: VerifiedManifest,
         method: String,
@@ -50,9 +60,9 @@ internal class FakeCodec : EnvelopeCodec {
         contentType: String?,
         body: ByteArray,
     ): Sealed {
-        sealFailure?.let { throw it }
         val call = SealCall(manifest, method, target, contentType, body)
         sealed += call
+        sealFailure?.let { throw it }
         return Sealed(ENVELOPE, call)
     }
 
@@ -69,7 +79,7 @@ internal class FakeCodec : EnvelopeCodec {
     }
 
     override fun open(
-        context: Any,
+        context: AutoCloseable,
         head: ResponseHead,
         body: ByteArray,
     ): ByteArray {
@@ -78,7 +88,7 @@ internal class FakeCodec : EnvelopeCodec {
         if (checkHeaders(head) == ResponseKind.PROBLEM && !openProblems) {
             throw EnvelopeIOException("E313", "test", serverCode)
         }
-        return plaintext
+        return plaintext.copyOf().also { returned = it }
     }
 
     companion object {

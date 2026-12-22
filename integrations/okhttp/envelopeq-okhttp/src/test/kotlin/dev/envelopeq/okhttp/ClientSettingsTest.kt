@@ -4,6 +4,7 @@ import dev.envelopeq.okhttp.InterceptorFixture.Companion.envelopeResponse
 import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
@@ -93,6 +94,16 @@ class ClientSettingsTest {
         server.enqueue(envelopeResponse().setResponseCode(401))
         server.enqueue(envelopeResponse())
         fixture.execute(client = client).use { assertEquals(401, it.code) }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun requestBuiltBelowTheInterceptorIsNotSentUnsealed() {
+        // An unauthenticated 401 must not make the client send a request without an envelope.
+        val fresh = Authenticator { _, response -> Request.Builder().url(response.request.url).build() }
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(envelopeResponse())
+        fixture.failure("new request", fixture.client { authenticator(fresh) })
         assertEquals(1, server.requestCount)
     }
 

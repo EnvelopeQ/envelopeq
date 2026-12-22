@@ -14,14 +14,17 @@ What is here:
 - `EnvelopeInterceptor`: seals every request of the client and opens its response.
   - It fails closed: without a usable manifest, or if sealing fails, nothing is sent. A request
     without a body (GET, HEAD) fails too, because version 1 has no envelope for it (1.6). Use a
-    separate `OkHttpClient` for those requests.
+    separate `OkHttpClient` for those requests. A duplex body, a body over 1 048 576 bytes
+    (E102) and a request with a `Content-Encoding` (for example a gzip interceptor) fail as well.
   - The response body is limited to `maxResponseSize` (16 777 216 bytes by default, E109). An
     unencrypted error response is always a failure (E313).
   - Response headers other than `EnvelopeQ-Content-Type` are not authenticated (4.5). Do not
     follow or trust `Location`.
   - Interceptors added before `configure` see the plaintext, those added after it the envelope.
-- `SendOnceGuard`: fails a second network attempt of a sealed request, also when the app turns
-  redirects or retries on again after `configure`.
+  - It overwrites its own copies of the request and response plaintext (1.7). Copies that okio
+    makes while the app writes the body are out of its reach.
+- `SendOnceGuard`: lets only sealed requests through, each once, also when the app turns
+  redirects or retries on again after `configure` or an `Authenticator` builds a new request.
 - `ManifestFetcher`: `GET` of the configured manifest URL, E301 above 65 536 bytes before the
   body is read whole (spec 2.3.3 step 1). It bypasses HTTP caches and takes at most 30 s.
   Version 1 defines no default manifest path (2.3.1).
