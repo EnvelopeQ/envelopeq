@@ -15,7 +15,8 @@ What is here:
   - It fails closed: without a usable manifest, or if sealing fails, nothing is sent. A request
     without a body (GET, HEAD) fails too, because version 1 has no envelope for it (1.6). Use a
     separate `OkHttpClient` for those requests. A duplex body, a body over 1 048 576 bytes
-    (E102) and a request with a `Content-Encoding` (for example a gzip interceptor) fail as well.
+    (E102), a body that does not write as many bytes as its `contentLength()` says, and a request
+    with a `Content-Encoding` (for example a gzip interceptor) fail as well.
   - The response body is limited to `maxResponseSize` (16 777 216 bytes by default, E109). An
     unencrypted error response is always a failure (E313), and so is an encrypted one (3.8), with
     the server's code marked as authenticated. Reading that code and the clock offset of 3.6.2

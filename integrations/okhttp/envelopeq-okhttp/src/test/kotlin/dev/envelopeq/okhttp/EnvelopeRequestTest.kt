@@ -208,10 +208,15 @@ class EnvelopeRequestTest {
         assertEquals(0, server.requestCount)
     }
 
-    /** A body without a type that [write] writes. */
-    private fun body(write: (BufferedSink) -> Unit): RequestBody =
+    /** A body without a type that declares [length] (-1 is unknown) and that [write] writes. */
+    private fun body(
+        length: Long = -1,
+        write: (BufferedSink) -> Unit,
+    ): RequestBody =
         object : RequestBody() {
             override fun contentType(): MediaType? = null
+
+            override fun contentLength(): Long = length
 
             override fun writeTo(sink: BufferedSink) = write(sink)
         }
@@ -245,6 +250,33 @@ class EnvelopeRequestTest {
         var read = false
         fixture.failure("fetch", request = request("/p").post(body { read = true }).build())
         assertFalse("body read", read)
+    }
+
+    @Test
+    fun bodyThatDoesNotMatchItsLengthIsNotSent() {
+        // Plain OkHttp fails such a call; a sealed part would be a valid envelope for the server.
+        val size = PLAINTEXT.length.toLong()
+        for ((case, length) in mapOf("too short" to size + 1, "too long" to size - 1, "not empty" to 0L)) {
+            val wrong = body(length) { it.writeUtf8(PLAINTEXT) }
+            fixture.failure(case, request = request("/p").post(wrong).build())
+        }
+        assertEquals(0, codec.sealed.size)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun manifestThatExpiresWhileTheBodyIsWrittenIsNotUsed() {
+        // The recheck of 2.3.4 right before the seal, not only the one before the body is read.
+        val slow =
+            body { sink ->
+                sink.writeUtf8(PLAINTEXT)
+                fixture.clock.advance(fixture.verifier.lifetime + 1)
+                fixture.source.fail = true
+            }
+        fixture.failure("expired", request = request("/p").post(slow).build())
+        assertEquals("fetched before the body and again after it", 2, fixture.source.fetches.get())
+        assertEquals(0, codec.sealed.size)
+        assertEquals(0, server.requestCount)
     }
 
     @Test

@@ -4,12 +4,16 @@ import okhttp3.RequestBody
 import okio.Buffer
 import okio.ForwardingSink
 import okio.buffer
+import java.io.IOException
 
 /**
  * The whole body in an array that the caller overwrites after use (1.7 rule 1). Fails with E102
- * as soon as the body alone is larger than any envelope may be, so it is never held whole.
+ * as soon as the body alone is larger than any envelope may be, so it is never held whole. Fails
+ * too if the body does not write as many bytes as it declares: OkHttp checks that only for the
+ * body it sends, which is the envelope.
  */
 internal fun RequestBody.readPlaintext(): ByteArray {
+    val declared = contentLength()
     val collected = Buffer()
     var refused: EnvelopeIOException? = null
     val limited =
@@ -32,6 +36,9 @@ internal fun RequestBody.readPlaintext(): ByteArray {
         sink.close()
         // A body can swallow the failure, as PrintStream does; then only a part was collected.
         refused?.let { throw it }
+        if (declared != -1L && declared != collected.size) {
+            throw IOException("the request body does not match its content length")
+        }
         return collected.takeAndClear()
     } finally {
         sink.buffer.overwrite()

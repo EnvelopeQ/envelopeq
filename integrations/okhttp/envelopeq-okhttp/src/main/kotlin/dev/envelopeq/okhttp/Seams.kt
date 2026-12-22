@@ -135,7 +135,9 @@ internal interface EnvelopeCodec {
      *
      * For E402 the codec, which keeps the clock offset that [seal] uses, updates it by the rules of
      * 3.6.2 from the two times in [head], not from the time of this call: the body is read in
-     * between. If one of them is 0, it keeps the old offset.
+     * between. It keeps the old offset if one of them is 0, or if the response arrived before the
+     * request was sent: the device clock was set back in between, so the delay is unknown. A clock
+     * set back by less than the delay stays undetected (#82).
      */
     fun open(
         context: AutoCloseable,
