@@ -17,6 +17,7 @@ private const val SEAL_FAILED = "sealing the request failed"
 private const val CONTENT_TYPE = "Content-Type"
 private const val CONTENT_ENCODING = "Content-Encoding"
 private const val ENVELOPEQ_CONTENT_TYPE = "EnvelopeQ-Content-Type"
+private const val ENCRYPTED_PROBLEM_TYPE = "application/envelopeq-problem+json"
 private val REQUEST_TYPE = "application/envelopeq-request".toMediaType()
 
 /**
@@ -55,7 +56,11 @@ internal class EnvelopeInterceptor(
         request: Request,
         contentType: String?,
     ): Sealed {
-        val plaintext = sealableBody(request).readPlaintext()
+        val body = sealableBody(request)
+        // A fetch can take long. Done first, no plaintext copy waits in memory for it; the call
+        // below, right before the seal, is the recheck of 2.3.4.
+        manifests.current()
+        val plaintext = body.readPlaintext()
         try {
             return codec.seal(manifests.current(), request.method, target(request.url), contentType, plaintext)
         } finally {
@@ -68,14 +73,15 @@ internal class EnvelopeInterceptor(
         contentType: String?,
         sealed: Sealed,
     ): Request {
+        val body = EnvelopeBody(sealed.envelope)
         val builder =
             request
                 .newBuilder()
-                .method(request.method, EnvelopeBody(sealed.envelope))
+                .method(request.method, body)
                 .header(CONTENT_TYPE, REQUEST_TYPE.toString())
                 .header("Accept-Encoding", "identity")
                 .removeHeader(ENVELOPEQ_CONTENT_TYPE)
-                .tag(SendOnce::class.java, SendOnce())
+                .tag(SendOnce::class.java, SendOnce(body))
         if (contentType != null) builder.header(ENVELOPEQ_CONTENT_TYPE, contentType)
         return builder.build()
     }
@@ -92,6 +98,8 @@ internal class EnvelopeInterceptor(
                 response.joined(CONTENT_TYPE),
                 response.joined(CONTENT_ENCODING),
                 response.joined(ENVELOPEQ_CONTENT_TYPE),
+                response.sentRequestAtMillis,
+                response.receivedResponseAtMillis,
             )
         val plaintext =
             when (codec.checkHeaders(head)) {
@@ -99,6 +107,8 @@ internal class EnvelopeInterceptor(
                 ResponseKind.ENVELOPE -> codec.open(context, head, readEnvelope(response))
             }
         try {
+            // The codec must have failed (3.8); the app must not take it for an answer.
+            check(head.envelopeqContentType != ENCRYPTED_PROBLEM_TYPE) { "an encrypted error response was returned" }
             return openedResponse(request, response, head.envelopeqContentType, plaintext)
         } finally {
             // The response body has its own copy, which belongs to the app (1.7 rule 1).

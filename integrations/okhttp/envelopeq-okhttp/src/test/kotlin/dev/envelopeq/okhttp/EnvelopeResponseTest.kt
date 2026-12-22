@@ -12,6 +12,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 /** The response side of [EnvelopeInterceptor], in the order of 1.4.4, and 2.6.2. */
 class EnvelopeResponseTest {
@@ -204,6 +205,41 @@ class EnvelopeResponseTest {
         codec.openProblems = true
         server.enqueue(problem())
         assertEquals("E313", fixture.failingCode("codec returned a plaintext"))
+    }
+
+    private fun encryptedProblem() =
+        envelopeResponse()
+            .setResponseCode(400)
+            .setHeader("EnvelopeQ-Content-Type", "application/envelopeq-problem+json")
+
+    @Test
+    fun encryptedProblemFailsWithTheAuthenticatedCode() {
+        val failure = EnvelopeIOException("E402", "test", authenticated = true)
+        codec.openFailure = failure
+        server.enqueue(encryptedProblem())
+        assertSame("passed on unchanged", failure, fixture.failure("E402"))
+        assertEquals("not sent again", 1, server.requestCount)
+    }
+
+    @Test
+    fun encryptedProblemIsNeverAnOpenedResponse() {
+        server.enqueue(encryptedProblem())
+        fixture.failure("codec returned a plaintext")
+        assertTrue("overwritten", codec.returned!!.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun openGetsTheTimesOfTheExchangeNotOfTheBody() {
+        // 3.6.2 needs the time at which the response arrived; the body here takes longer.
+        val bodyDelay = 500L
+        server.enqueue(envelopeResponse().setBodyDelay(bodyDelay, TimeUnit.MILLISECONDS))
+        val before = System.currentTimeMillis()
+        fixture.execute().close()
+        val after = System.currentTimeMillis()
+        val head = codec.opened.single().head
+        assertTrue("sent after the call began", head.sentAtMillis >= before)
+        assertTrue("received after it was sent", head.receivedAtMillis >= head.sentAtMillis)
+        assertTrue("received before the body", head.receivedAtMillis <= after - bodyDelay / 2)
     }
 
     @Test

@@ -11,9 +11,11 @@ import java.io.IOException
  *
  * @property serverCode with E313, the code in the server's unencrypted error response, if it has
  * one (2.6.2 rule 1). It is not authenticated: anyone on the path can produce it.
+ * @property authenticated true if the server sent [code] in an encrypted error response (3.8).
  */
 internal class EnvelopeIOException(
     val code: String,
     message: String,
     val serverCode: String? = null,
+    val authenticated: Boolean = false,
 ) : IOException("$code: $message")

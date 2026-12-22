@@ -10,10 +10,11 @@ import java.util.concurrent.TimeUnit
 /**
  * Fetches the manifest of one service with a plain `GET` of the configured URL (2.3.1).
  *
- * [client] must not carry the EnvelopeQ interceptor, so the fetch is not sealed. The
- * `Content-Type` is not checked; the signatures decide (2.3.1). A body above [MAX_MANIFEST]
- * bytes is E301 before it is read whole (2.3.3 step 1). A non-2xx status or an I/O failure is
- * a plain [IOException] without a spec code.
+ * [client] must carry neither [EnvelopeInterceptor], so that the fetch is not sealed, nor
+ * [SendOnceGuard], which refuses every request that is not sealed. The `Content-Type` is not
+ * checked; the signatures decide (2.3.1). A body above [MAX_MANIFEST] bytes is E301 before it is
+ * read whole (2.3.3 step 1). A non-2xx status or an I/O failure is a plain [IOException] without
+ * a spec code.
  *
  * Every fetch goes to the server: an HTTP cache could return the old manifest after a key was
  * revoked. A fetch takes at most [maxCallMillis], so a slow server cannot hold up the callers

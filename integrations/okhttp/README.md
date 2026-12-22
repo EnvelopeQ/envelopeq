@@ -17,7 +17,9 @@ What is here:
     separate `OkHttpClient` for those requests. A duplex body, a body over 1 048 576 bytes
     (E102) and a request with a `Content-Encoding` (for example a gzip interceptor) fail as well.
   - The response body is limited to `maxResponseSize` (16 777 216 bytes by default, E109). An
-    unencrypted error response is always a failure (E313).
+    unencrypted error response is always a failure (E313), and so is an encrypted one (3.8), with
+    the server's code marked as authenticated. Reading that code and the clock offset of 3.6.2
+    are up to the codec, so they come with the binding (#82).
   - Response headers other than `EnvelopeQ-Content-Type` are not authenticated (4.5). Do not
     follow or trust `Location`.
   - Interceptors added before `configure` see the plaintext, those added after it the envelope.
@@ -25,6 +27,11 @@ What is here:
     makes while the app writes the body are out of its reach.
 - `SendOnceGuard`: lets only sealed requests through, each once, also when the app turns
   redirects or retries on again after `configure` or an `Authenticator` builds a new request.
+  - An interceptor added after `configure` cannot replace the body, for example to refresh a token
+    with `chain.request().newBuilder()`, and cannot wrap it, for example to report progress: the
+    call fails. Use a separate `OkHttpClient` for a token refresh.
+  - Add network interceptors before `configure`. Those added after it run behind the guard, which
+    does not see what they send.
 - `ManifestFetcher`: `GET` of the configured manifest URL, E301 above 65 536 bytes before the
   body is read whole (spec 2.3.3 step 1). It bypasses HTTP caches and takes at most 30 s.
   Version 1 defines no default manifest path (2.3.1).

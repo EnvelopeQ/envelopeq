@@ -11,6 +11,7 @@ import okio.buffer
  */
 internal fun RequestBody.readPlaintext(): ByteArray {
     val collected = Buffer()
+    var refused: EnvelopeIOException? = null
     val limited =
         object : ForwardingSink(collected) {
             override fun write(
@@ -19,6 +20,7 @@ internal fun RequestBody.readPlaintext(): ByteArray {
             ) {
                 if (collected.size + byteCount > MAX_ENVELOPE) {
                     throw EnvelopeIOException("E102", "the request is larger than the maximum envelope size")
+                        .also { refused = it }
                 }
                 super.write(source, byteCount)
             }
@@ -26,7 +28,10 @@ internal fun RequestBody.readPlaintext(): ByteArray {
     val sink = limited.buffer()
     try {
         writeTo(sink)
-        sink.flush()
+        // Not `flush`, which fails if the body closed the sink itself; a second close does nothing.
+        sink.close()
+        // A body can swallow the failure, as PrintStream does; then only a part was collected.
+        refused?.let { throw it }
         return collected.takeAndClear()
     } finally {
         sink.buffer.overwrite()

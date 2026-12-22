@@ -5,6 +5,7 @@ import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
@@ -12,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 
 /** The client settings of 1.4.4 and 3.6.2: no redirect is followed, no envelope is sent twice. */
 class ClientSettingsTest {
@@ -117,6 +119,30 @@ class ClientSettingsTest {
         repeat(2) { server.enqueue(envelopeResponse()) }
         fixture.failure("second send", fixture.client { addInterceptor(twice) })
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun requestWithAnotherBodyIsNotSentAndDoesNotUseUpTheSealedOne() {
+        // An app interceptor below the sealing one: `newBuilder` copies the tag of the sealed request.
+        var refused: IOException? = null
+        val refresh =
+            Interceptor { chain ->
+                val credentials = "test-credentials".toRequestBody()
+                val request =
+                    chain
+                        .request()
+                        .newBuilder()
+                        .url(server.url("/refresh"))
+                        .post(credentials)
+                        .build()
+                refused = assertThrows(IOException::class.java) { chain.proceed(request) }
+                chain.proceed(chain.request())
+            }
+        server.enqueue(envelopeResponse())
+        fixture.execute(client = fixture.client { addInterceptor(refresh) }).close()
+        assertFalse("not a spec code", refused is EnvelopeIOException)
+        assertEquals(1, server.requestCount)
+        assertEquals("/p", server.takeRequest().path)
     }
 
     @Test

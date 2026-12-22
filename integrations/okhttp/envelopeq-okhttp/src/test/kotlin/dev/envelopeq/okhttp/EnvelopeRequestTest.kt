@@ -20,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
+import java.io.PrintStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -205,6 +206,45 @@ class EnvelopeRequestTest {
         assertEquals("E102", (e as? EnvelopeIOException)?.code)
         assertTrue("stops at the limit", written <= MAX_ENVELOPE + 20_000)
         assertEquals(0, server.requestCount)
+    }
+
+    /** A body without a type that [write] writes. */
+    private fun body(write: (BufferedSink) -> Unit): RequestBody =
+        object : RequestBody() {
+            override fun contentType(): MediaType? = null
+
+            override fun writeTo(sink: BufferedSink) = write(sink)
+        }
+
+    @Test
+    fun bodyThatClosesItsSinkIsSealed() {
+        // Stream serializers often do; plain OkHttp accepts it.
+        server.enqueue(envelopeResponse())
+        val closing = body { sink -> sink.outputStream().writer().use { it.write(PLAINTEXT) } }
+        fixture.execute(request("/p").post(closing).build()).close()
+        assertTrue("whole plaintext", PLAINTEXT.toByteArray().contentEquals(codec.sealed.single().body))
+    }
+
+    @Test
+    fun bodyThatHidesTheSizeFailureIsNotSealedInPart() {
+        // PrintStream swallows the IOException of the limit, and so does its close.
+        val hiding =
+            body { sink ->
+                PrintStream(sink.outputStream()).use { it.write(ByteArray(MAX_ENVELOPE.toInt() + 1)) }
+            }
+        val e = fixture.failure("hidden", request = request("/p").post(hiding).build())
+        assertEquals("E102", (e as? EnvelopeIOException)?.code)
+        assertEquals(0, codec.sealed.size)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun bodyIsNotReadWithoutAManifest() {
+        // The fetch can take 30 s; no plaintext copy waits in memory for it.
+        fixture.source.fail = true
+        var read = false
+        fixture.failure("fetch", request = request("/p").post(body { read = true }).build())
+        assertFalse("body read", read)
     }
 
     @Test

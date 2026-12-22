@@ -78,12 +78,18 @@ internal class Sealed(
 /**
  * What the core needs from the head of a response. A header that is repeated is given as one
  * value joined with ", " (RFC 9110, 5.3), so no value is hidden from the checks.
+ *
+ * @property sentAtMillis when OkHttp started to send the request, Unix milliseconds of the device
+ * clock; 0 if an app interceptor made the response and set no time.
+ * @property receivedAtMillis when the response headers arrived, in the same form.
  */
 internal class ResponseHead(
     val status: Int,
     val contentType: String?,
     val contentEncoding: String?,
     val envelopeqContentType: String?,
+    val sentAtMillis: Long,
+    val receivedAtMillis: Long,
 )
 
 /** What a response is by its headers alone (1.4.4 steps 1 and 2). */
@@ -121,6 +127,15 @@ internal interface EnvelopeCodec {
      * Opens a response (1.4.4) with the [context] of its request and returns the plaintext. An
      * unencrypted error response always fails with E313, with the server code if 2.6.2 allows
      * one; its [body] has at most [MAX_PROBLEM_READ] bytes.
+     *
+     * An encrypted error response, that is one with the inner content type
+     * `application/envelopeq-problem+json`, opens but is never returned either (3.8). It always
+     * fails: with the server's code E401 to E407 and [EnvelopeIOException.authenticated] set, or
+     * with E409 if it is malformed. The core gets this step with #82.
+     *
+     * For E402 the codec, which keeps the clock offset that [seal] uses, updates it by the rules of
+     * 3.6.2 from the two times in [head], not from the time of this call: the body is read in
+     * between. If one of them is 0, it keeps the old offset.
      */
     fun open(
         context: AutoCloseable,
