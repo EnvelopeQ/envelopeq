@@ -93,7 +93,7 @@ impl TestGuard {
             available: match vector["replay_guard"].as_str() {
                 Some("available") => true,
                 Some("unavailable") => false,
-                _ => panic!("unknown replay_guard"),
+                _ => panic!("{}: unknown replay_guard", vector["id"]),
             },
         }
     }
@@ -104,6 +104,6 @@ pub fn device_signatures(vector: &Value) -> DeviceSignatures {
     match vector["device_signatures"].as_str() {
         Some("required") => DeviceSignatures::Required,
         Some("optional") => DeviceSignatures::Optional,
-        _ => panic!("unknown device_signatures"),
+        _ => panic!("{}: unknown device_signatures", vector["id"]),
     }
 }

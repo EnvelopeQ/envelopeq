@@ -99,15 +99,24 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
     let expected = &v["expected"];
     let want = expected["error"].as_str();
     let before_3_5 = want.is_some() && expected["problem"].is_null();
+    let envelope = hex(&v["body"]);
+    let max = number(&server["policy"]["max_envelope_size"]);
+    let parsed = parse_request(&envelope, max).and_then(|parts| Ok((parts, bound(v)?)));
     if before_3_5 && want != Some("E201") {
-        return both(NotImplemented(SERVER_POLICY));
+        return both(match (want, parsed) {
+            // The HTTP content type comes first and is not the core's yet.
+            (Some("E101"), _) => NotImplemented(SERVER_POLICY),
+            // The envelope is well formed; its key ID is not looked up yet.
+            (Some("E310"), Ok(_)) => NotImplemented(SERVER_POLICY),
+            (_, Ok(_)) => Fail("ok", None),
+            // The code is right, but not yet from one call that keeps the order of 1.3.5.
+            (_, Err(e)) if want == Some(e.code()) => NotImplemented(SERVER_POLICY),
+            (_, Err(e)) => Fail(e.code(), None),
+        });
     }
 
-    let envelope = hex(&v["body"]);
-    let opened = bound(v).and_then(|bound| {
-        let parts = parse_request(&envelope, number(&server["policy"]["max_envelope_size"]))?;
-        open(&parts, &hex(&server["keys"][0]["private_key"]), &bound)
-    });
+    let private_key = hex(&server["keys"][0]["private_key"]);
+    let opened = parsed.and_then(|(parts, bound)| open(&parts, &private_key, &bound));
     let (plaintext, ctx) = match opened {
         Ok(_) if before_3_5 => return both(Fail("ok", None)),
         Ok(opened) => opened,
@@ -120,8 +129,17 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
     let now = number(&server["now"]);
     let checked = check_meta(&plaintext, now, device_signatures(v));
     let in_steps_1_to_3 = matches!(want, Some("E401" | "E402" | "E406"));
-    if !in_steps_1_to_3 && matches!(&checked, Ok((meta, _)) if meta.device.is_some()) {
-        return both(NotImplemented(DEVICE_SIGNATURE));
+    if let Ok((meta, body)) = &checked
+        && let Some(device) = &meta.device
+        && !in_steps_1_to_3
+    {
+        return both(if want.is_none() && *body != hex(&expected["body"]) {
+            Fail("ok", Some("body"))
+        } else if want.is_none() && device.device_id[..] != hex(&expected["device_id"]) {
+            Fail("ok", Some("device_id"))
+        } else {
+            NotImplemented(DEVICE_SIGNATURE)
+        });
     }
     let guard = TestGuard::new(file, v);
     let result = checked.and_then(|(meta, body)| {
@@ -133,6 +151,8 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
         Ok(body) if body != hex(&expected["body"]) => both(Fail("ok", Some("body"))),
         // Only unsigned requests get here.
         Ok(_) => both(same("device_id", expected["device_id"].is_null())),
+        // A positive vector has no `status` and `problem` to compare.
+        Err(e) if want.is_none() => both(same_code(e, want)),
         Err(e) => (same_code(e, want), encrypted_error(&ctx, e, now, expected)),
     }
 }
@@ -184,7 +204,7 @@ fn open_response_vector(ctx: &RequestContext, v: &Value) -> Outcome {
     // An encrypted error response was sealed: it opens, and what it says is 3.8.
     let problem = &v["seal"]["plaintext"];
     match opened {
-        Ok(_) if problem.is_null() => Fail("ok", None),
+        Ok(_) if problem.is_null() || !want.starts_with("E4") => Fail("ok", None),
         Ok(p) if *p != hex(problem) => Fail("ok", Some("plaintext")),
         Ok(_) => NotImplemented(ERROR_RESPONSE),
         // The code is right; `server_code` is 2.6.2.
