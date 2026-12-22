@@ -30,6 +30,10 @@ impl Policy {
 /// What the client stores for a service after it accepts a manifest (2.3.3). The core does no
 /// I/O: the caller keeps it across restarts and passes it to the next [`verify_manifest`].
 /// `Debug` prints the payload length only.
+///
+/// The fields are not checked against each other, and a payload too short to name its signer
+/// counts as absent. The caller stores them together, atomically, and treats a state it cannot
+/// read back whole as a storage error: passing it on would switch off the rollback check.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ManifestState {
     /// `serial` of the manifest.
@@ -79,8 +83,11 @@ impl Manifest {
 ///
 /// `signers` and `service` are the client's configuration, `now` is the time of its
 /// [`Clock`](crate::Clock) and `stored` the state of the last manifest it accepted for this
-/// service. On success the caller stores [`Manifest::state`]. The caller also stops reading a
-/// body above [`MAX_MANIFEST`] bytes; here it is E301.
+/// service. The caller also stops reading a body above [`MAX_MANIFEST`] bytes; here it is E301.
+///
+/// On success the caller stores [`Manifest::state`]. It loads, verifies and stores under one
+/// lock per service: otherwise a slower call can put an older manifest over a newer one. It
+/// deletes `stored` when [`ManifestState::is_signer_configured`] is false, also on an error.
 ///
 /// ```
 /// use envelopeq_core::{EnvelopeError, verify_manifest};
