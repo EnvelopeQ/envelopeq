@@ -77,6 +77,9 @@ pub enum EnvelopeError {
     /// E307: a `key_id` in the manifest does not match its key.
     #[error("key ID does not match its key")]
     KeyIdMismatch,
+    /// E308: no key of the manifest is usable, or its policy excludes this format version.
+    #[error("no usable server key in the manifest")]
+    NoUsableKey,
     /// E309: the manifest is for another service than the configured one.
     #[error("manifest is for another service")]
     WrongService,
@@ -102,7 +105,7 @@ pub enum EnvelopeError {
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -124,6 +127,7 @@ impl EnvelopeError {
         Self::ManifestRollback,
         Self::ManifestLifetime,
         Self::KeyIdMismatch,
+        Self::NoUsableKey,
         Self::WrongService,
         Self::UnencryptedErrorResponse,
         Self::MalformedMeta,
@@ -157,6 +161,7 @@ impl EnvelopeError {
             Self::ManifestRollback => "E305",
             Self::ManifestLifetime => "E306",
             Self::KeyIdMismatch => "E307",
+            Self::NoUsableKey => "E308",
             Self::WrongService => "E309",
             Self::UnencryptedErrorResponse => "E313",
             Self::MalformedMeta => "E401",
