@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -231,5 +232,104 @@ class ManifestCacheTest {
         } catch (e: IOException) {
             assertTrue("cause kept", e.cause is IllegalArgumentException)
         }
+    }
+
+    @Test
+    fun stateSavedByAnotherCacheDuringTheFetchIsNotRolledBack() {
+        verifier.serialOf = { it[0].toLong() }
+        val slow = FakeSource(body = byteArrayOf(5))
+        slow.during = { cache(FakeSource(body = byteArrayOf(6))).current() }
+        val e = expectFailure("older manifest after a newer one was accepted") { cache(slow).current() }
+        assertEquals("E305", (e as EnvelopeIOException).code)
+        assertEquals(6L, store.load(service)!!.serial)
+    }
+
+    @Test
+    fun newerCachedStateIsPassedWhenTheStoreReturnsAnOlderOne() {
+        val old = ManifestState(1, 1, byteArrayOf(1))
+        val outdated =
+            object : ManifestStore by store {
+                override fun load(service: ByteArray): ManifestState = old
+            }
+        // Above 2^63 as unsigned, so a signed comparison would pick the older state.
+        verifier.serialOf = { Long.MIN_VALUE }
+        val cache = ManifestCache(service, FakeSource(), verifier, outdated, clock)
+        cache.current()
+        clock.advance(3_601)
+        cache.current()
+        assertEquals(Long.MIN_VALUE, verifier.storedSeen[1]!!.serial)
+    }
+
+    @Test
+    fun staleMarkFetchesAfterTheClockWasSetBack() {
+        val source = FakeSource()
+        val cache = cache(source)
+        cache.current()
+        clock.advance(-1_000)
+        cache.markStale()
+        cache.current()
+        assertEquals("fetched although the clock is behind the last attempt", 2, source.fetches.get())
+        cache.markStale()
+        cache.current()
+        assertEquals("the interval counts from the new attempt", 2, source.fetches.get())
+    }
+
+    @Test
+    fun runtimeExceptionFromTheRecheckIsThrownAsIOException() {
+        val source = FakeSource()
+        val cache = cache(source)
+        cache.current()
+        verifier.recheckFailure = IllegalStateException("test recheck failure")
+        val e = expectFailure("recheck fails") { cache.current() }
+        assertTrue("cause kept", e.cause is IllegalStateException)
+        assertEquals("no fetch", 1, source.fetches.get())
+    }
+
+    @Test(timeout = 20_000)
+    fun waitersGetTheFailureOfTheFetchInFlight() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val source = FakeSource()
+        source.fail = true
+        source.during = {
+            started.countDown()
+            release.await()
+        }
+        val cache = cache(source)
+        val failures = ConcurrentLinkedQueue<IOException>()
+        val threads =
+            (1..4).map {
+                Thread { failures += expectFailure("shared failure") { cache.current() } }.apply { start() }
+            }
+        started.await()
+        // All but the owner of the fetch are parked on its result before it fails.
+        while (threads.any { it.state != Thread.State.WAITING }) Thread.sleep(5)
+        release.countDown()
+        threads.forEach { it.join() }
+        assertEquals("one fetch", 1, source.fetches.get())
+        assertEquals("every caller failed", 4, failures.size)
+        assertTrue("the same failure", failures.all { it === failures.first() })
+    }
+
+    @Test(timeout = 20_000)
+    fun usableManifestIsReturnedAtOnceWhileARefreshIsInFlight() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val source = FakeSource()
+        val cache = cache(source)
+        val first = cache.current()
+        clock.advance(3_600 - 300)
+        source.during = {
+            started.countDown()
+            release.await()
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        val refresh = pool.submit<VerifiedManifest> { cache.current() }
+        started.await()
+        assertSame("not blocked by the refresh", first, cache.current())
+        release.countDown()
+        assertTrue("the refresh returns the new manifest", refresh.get(10, TimeUnit.SECONDS) !== first)
+        pool.shutdown()
+        assertEquals(2, source.fetches.get())
     }
 }

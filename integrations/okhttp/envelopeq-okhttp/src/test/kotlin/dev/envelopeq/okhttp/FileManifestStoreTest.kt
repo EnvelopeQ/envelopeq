@@ -4,12 +4,14 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executors
 
 class FileManifestStoreTest {
     @get:Rule
@@ -152,5 +154,53 @@ class FileManifestStoreTest {
         assertNull(store.load("other".toByteArray()))
         store.delete(service)
         assertNull(store.load(service))
+    }
+
+    private fun assertRefusesRollback(store: ManifestStore) {
+        // Unsigned: -1 is the highest serial.
+        val newest = ManifestState(-1, 5, payload)
+        store.save(service, ManifestState(1, 1, payload))
+        store.save(service, newest)
+        store.save(service, newest)
+        val refused =
+            mapOf(
+                "lower serial" to ManifestState(1, 9, payload),
+                "equal serial, other payload" to ManifestState(-1, 9, byteArrayOf(1)),
+            )
+        for ((case, state) in refused) {
+            val saved = runCatching { store.save(service, state) }
+            assertTrue("$case: not refused", saved.exceptionOrNull() is IOException)
+            assertState(newest, store.load(service))
+        }
+        store.delete(service)
+        store.save(service, ManifestState(1, 1, payload))
+        assertEquals("accepted after delete", 1L, store.load(service)!!.serial)
+    }
+
+    @Test
+    fun fileStoreRefusesRollback() = assertRefusesRollback(FileManifestStore(folder.newFolder()))
+
+    @Test
+    fun inMemoryStoreRefusesRollback() = assertRefusesRollback(InMemoryManifestStore())
+
+    @Test(timeout = 30_000)
+    fun instancesOnOneDirectoryDoNotDisturbEachOther() {
+        val dir = folder.newFolder()
+        val state = ManifestState(1, 1, payload)
+        val pool = Executors.newFixedThreadPool(4)
+        val writers =
+            (1..4).map { n ->
+                // The same directory under different names.
+                val path = if (n % 2 == 0) dir else File(dir, "../${dir.name}")
+                pool.submit {
+                    repeat(25) {
+                        val store = FileManifestStore(path)
+                        store.save(service, state)
+                        assertState(state, store.load(service))
+                    }
+                }
+            }
+        writers.forEach { it.get() }
+        pool.shutdown()
     }
 }

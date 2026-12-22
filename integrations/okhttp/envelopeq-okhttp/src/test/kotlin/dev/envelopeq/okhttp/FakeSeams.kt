@@ -19,7 +19,8 @@ internal class FakeClock(
 
 /**
  * A verifier that accepts any body and records what it was given. Each verified manifest is
- * valid from `now` for [lifetime] seconds; `recheck` fails once `now` passes `expiresAt`.
+ * valid from `now` for [lifetime] seconds; `recheck` fails once `now` passes `expiresAt`. An
+ * older serial than the stored one is E305, as in 2.3.3 step 8.
  */
 internal class FakeVerifier(
     var lifetime: Long = 3_600,
@@ -29,6 +30,10 @@ internal class FakeVerifier(
     val storedSeen = mutableListOf<ManifestState?>()
     var failVerify: Boolean = false
     var signerConfigured: Boolean = true
+    var recheckFailure: RuntimeException? = null
+
+    /** The serial of a body; counts up by default. */
+    var serialOf: (ByteArray) -> Long = { serial.incrementAndGet() }
     private val serial = AtomicLong()
 
     override fun verify(
@@ -39,7 +44,10 @@ internal class FakeVerifier(
         verifyCalls.incrementAndGet()
         synchronized(storedSeen) { storedSeen += stored }
         if (failVerify) throw EnvelopeIOException("E303", "manifest signature does not verify")
-        val state = ManifestState(serial.incrementAndGet(), now, body)
+        val state = ManifestState(serialOf(body), now, body)
+        if (stored != null && java.lang.Long.compareUnsigned(state.serial, stored.serial) < 0) {
+            throw EnvelopeIOException("E305", "manifest is older than the accepted one")
+        }
         return VerifiedManifest(state, now, now + lifetime)
     }
 
@@ -50,6 +58,7 @@ internal class FakeVerifier(
         now: Long,
     ) {
         recheckCalls.incrementAndGet()
+        recheckFailure?.let { throw it }
         if (now > manifest.expiresAt) throw EnvelopeIOException("E304", "manifest is not valid now")
     }
 }
@@ -57,6 +66,7 @@ internal class FakeVerifier(
 /** A manifest source that counts fetches and fails on request. */
 internal class FakeSource(
     private val delayMillis: Long = 0,
+    private val body: ByteArray = TEST_MANIFEST,
 ) : ManifestSource {
     val fetches = AtomicInteger()
 
@@ -72,7 +82,7 @@ internal class FakeSource(
         if (delayMillis > 0) Thread.sleep(delayMillis)
         during()
         if (fail) throw IOException("test fetch failure")
-        return TEST_MANIFEST.copyOf()
+        return body.copyOf()
     }
 
     companion object {

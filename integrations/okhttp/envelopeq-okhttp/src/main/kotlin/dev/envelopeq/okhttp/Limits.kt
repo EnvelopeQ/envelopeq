@@ -13,6 +13,9 @@ internal const val DEFAULT_MAX_RESPONSE_SIZE: Long = 16_777_216
  */
 internal const val REFETCH_INTERVAL_SECONDS: Long = 60
 
+/** Longest time one manifest fetch may take, from connect to the last body byte. */
+internal const val MAX_FETCH_MILLIS: Long = 30_000
+
 /** Bounds of the refresh margin, in seconds (see [refreshMargin]). */
 internal const val MIN_REFRESH_MARGIN_SECONDS: Long = 60
 internal const val MAX_REFRESH_MARGIN_SECONDS: Long = 3_600

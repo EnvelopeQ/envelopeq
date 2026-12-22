@@ -16,7 +16,9 @@ import java.util.concurrent.ExecutionException
  *   while it passes the recheck: an unauthenticated error response never changes the key.
  * - One fetch at a time: concurrent callers wait for the fetch in flight and share its result.
  *   The lock is not held during the fetch.
- * - The state of a verified manifest is saved to [store] before the manifest is used.
+ * - The state of a verified manifest is saved to [store] before the manifest is used. The stored
+ *   state is read after the fetch, and the store refuses an older one, so another cache on the
+ *   same store cannot be rolled back (2.3.3 step 8).
  */
 internal class ManifestCache(
     private val service: ByteArray,
@@ -56,6 +58,7 @@ internal class ManifestCache(
         synchronized(lock) { stale = true }
     }
 
+    @Suppress("TooGenericExceptionCaught") // the callers get only an IOException, see runFetch
     private fun passesRecheck(
         manifest: VerifiedManifest,
         now: Long,
@@ -65,13 +68,16 @@ internal class ManifestCache(
             true
         } catch (_: EnvelopeIOException) {
             false
+        } catch (e: RuntimeException) {
+            throw IOException("manifest recheck failed", e)
         }
 
     private fun wantsFetch(
         manifest: VerifiedManifest,
         now: Long,
     ): Boolean {
-        val due = lastAttempt.let { it == null || now - it >= REFETCH_INTERVAL_SECONDS }
+        // A clock behind the last attempt was set back; waiting for it to catch up could take long.
+        val due = lastAttempt.let { it == null || now < it || now - it >= REFETCH_INTERVAL_SECONDS }
         val refresh = now >= manifest.expiresAt - refreshMargin(manifest.issuedAt, manifest.expiresAt)
         return due && (stale || refresh)
     }
@@ -105,6 +111,15 @@ internal class ManifestCache(
     }
 
     private fun fetchAndVerify(): VerifiedManifest {
+        val body = source.fetch()
+        // Read after the fetch: another cache may have saved a newer state in the meantime.
+        val manifest = verifier.verify(body, clock.now(), acceptedState())
+        store.save(service, manifest.state)
+        return manifest
+    }
+
+    /** The newest state this client has accepted, for the rollback check (2.3.3 step 8). */
+    private fun acceptedState(): ManifestState? {
         val loaded =
             store.load(service)?.let { state ->
                 if (verifier.isSignerConfigured(state)) {
@@ -114,13 +129,15 @@ internal class ManifestCache(
                     null
                 }
             }
-        // Defence in depth: a store that lost its state must not turn off the rollback check
-        // (2.3.3 step 8) while this process still knows the last accepted manifest.
-        val stored = loaded ?: synchronized(lock) { cached }?.state?.takeIf { verifier.isSignerConfigured(it) }
-        val body = source.fetch()
-        val manifest = verifier.verify(body, clock.now(), stored)
-        store.save(service, manifest.state)
-        return manifest
+        // Defence in depth: a store that lost its state or returns an older one must not weaken
+        // the rollback check while this process still knows the last accepted manifest.
+        val known = synchronized(lock) { cached }?.state?.takeIf { verifier.isSignerConfigured(it) }
+        return when {
+            loaded == null -> known
+            known == null -> loaded
+            java.lang.Long.compareUnsigned(known.serial, loaded.serial) > 0 -> known
+            else -> loaded
+        }
     }
 
     private fun await(

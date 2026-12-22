@@ -11,6 +11,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Keeps the [ManifestState] of a service across restarts (spec 2.3.3: the client MUST keep the
@@ -23,7 +24,13 @@ public interface ManifestStore {
     @Throws(IOException::class)
     public fun load(service: ByteArray): ManifestState?
 
-    /** Stores [state] for [service], replacing any older state. */
+    /**
+     * Stores [state] for [service], replacing any older state.
+     *
+     * An implementation must refuse, with an [IOException] and in one atomic step with the
+     * write, a state that would roll back the stored one (2.3.3 step 8): a lower serial, compared
+     * as unsigned, or an equal serial with another payload. Several clients may share one store.
+     */
     @Throws(IOException::class)
     public fun save(
         service: ByteArray,
@@ -49,7 +56,10 @@ public class InMemoryManifestStore : ManifestStore {
         service: ByteArray,
         state: ManifestState,
     ) {
-        synchronized(states) { states[key(service)] = state }
+        synchronized(states) {
+            requireNoRollback(states[key(service)], state)
+            states[key(service)] = state
+        }
     }
 
     override fun delete(service: ByteArray) {
@@ -57,6 +67,18 @@ public class InMemoryManifestStore : ManifestStore {
     }
 
     private fun key(service: ByteArray): String = service.joinToString("") { "%02x".format(it) }
+}
+
+/** Fails when [new] may not replace [stored] (2.3.3 step 8). */
+private fun requireNoRollback(
+    stored: ManifestState?,
+    new: ManifestState,
+) {
+    if (stored == null) return
+    val order = java.lang.Long.compareUnsigned(new.serial, stored.serial)
+    if (order < 0 || (order == 0 && !new.payload.contentEquals(stored.payload))) {
+        throw IOException("a newer manifest state is already stored")
+    }
 }
 
 /**
@@ -68,6 +90,10 @@ public class InMemoryManifestStore : ManifestStore {
  * temporary file that is then renamed, so a crash leaves the old or the new state. A corrupt
  * file fails [load] and [save] (it is never read as "no state"); [delete] removes it.
  *
+ * Instances on the same directory in one process share a lock and can be used together. Several
+ * processes on one directory are not supported: they could roll back the state or corrupt the
+ * file. An app with more than one process gives each its own directory.
+ *
  * On Android, use a directory under `Context.getNoBackupFilesDir()` so the state is not
  * restored to another device.
  */
@@ -76,10 +102,12 @@ public class FileManifestStore(
 ) : ManifestStore {
     private val file = File(directory, FILE_NAME)
     private val temp = File(directory, TEMP_NAME)
-    private val lock = Any()
+
+    /** The lock of this directory, the same for every instance and every path that leads to it. */
+    private fun lock(): Any = LOCKS.computeIfAbsent(directory.canonicalPath) { Any() }
 
     override fun load(service: ByteArray): ManifestState? =
-        synchronized(lock) {
+        synchronized(lock()) {
             val stored = read() ?: return null
             if (stored.first.contentEquals(service)) stored.second else null
         }
@@ -89,11 +117,12 @@ public class FileManifestStore(
         state: ManifestState,
     ) {
         require(service.size in 1..MAX_SERVICE) { "service must be 1 to 255 bytes" }
-        synchronized(lock) {
+        synchronized(lock()) {
             val stored = read()
             require(stored == null || stored.first.contentEquals(service)) {
                 "this directory holds the state of another service"
             }
+            requireNoRollback(stored?.second, state)
             directory.mkdirs()
             FileOutputStream(temp).use { out ->
                 out.write(encode(service, state))
@@ -119,7 +148,7 @@ public class FileManifestStore(
     }
 
     override fun delete(service: ByteArray) {
-        synchronized(lock) {
+        synchronized(lock()) {
             // A corrupt file is deleted too: this is how an app recovers from one.
             val stored =
                 try {
@@ -181,6 +210,8 @@ public class FileManifestStore(
     private fun corrupt() = IOException("manifest state file is corrupt")
 
     private companion object {
+        /** One lock per canonical directory path, for the life of the process. */
+        val LOCKS = ConcurrentHashMap<String, Any>()
         const val FILE_NAME = "envelopeq-manifest-state"
         const val TEMP_NAME = "envelopeq-manifest-state.tmp"
         const val FORMAT = 1

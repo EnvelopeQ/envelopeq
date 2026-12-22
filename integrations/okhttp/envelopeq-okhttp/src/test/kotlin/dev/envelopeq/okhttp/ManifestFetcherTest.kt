@@ -1,5 +1,6 @@
 package dev.envelopeq.okhttp
 
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -13,11 +14,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class ManifestFetcherTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private lateinit var server: MockWebServer
     private val client = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
 
@@ -110,5 +116,40 @@ class ManifestFetcherTest {
         assertEquals("/m", request.path)
         assertNull("not sealed", request.getHeader("Content-Type"))
         assertEquals(0L, request.bodySize)
+    }
+
+    @Test
+    fun everyFetchReachesTheServerWhenTheClientHasACache() {
+        val cache = Cache(folder.newFolder(), 1_000_000)
+        val fetcher = ManifestFetcher(client.newBuilder().cache(cache).build(), server.url("/m"))
+        repeat(2) { server.enqueue(MockResponse().setBody("m$it").setHeader("Cache-Control", "max-age=3600")) }
+        assertArrayEquals("m0".toByteArray(), fetcher.fetch())
+        assertArrayEquals("m1".toByteArray(), fetcher.fetch())
+        assertEquals(2, server.requestCount)
+        assertEquals("nothing cached", 0, cache.writeSuccessCount())
+        assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
+        cache.close()
+    }
+
+    @Test(timeout = 10_000)
+    fun slowBodyFailsAtTheOverallTimeLimit() {
+        // Each read is well inside the read timeout; the whole body would take 60 s.
+        server.enqueue(MockResponse().setBody("x".repeat(600)).throttleBody(1, 100, TimeUnit.MILLISECONDS))
+        val fetcher = ManifestFetcher(client, server.url("/m"), maxCallMillis = 500)
+        try {
+            fetcher.fetch()
+            fail("slow fetch did not fail")
+        } catch (e: IOException) {
+            assertFalse("not a spec code", e is EnvelopeIOException)
+        }
+    }
+
+    @Test
+    fun overallTimeLimitIsAtMostThirtySecondsAndKeepsAShorterOne() {
+        fun limit(callTimeout: Long) =
+            manifestCallTimeout(client.newBuilder().callTimeout(callTimeout, TimeUnit.MILLISECONDS).build())
+        assertEquals("none set", 30_000L, limit(0))
+        assertEquals("longer", 30_000L, limit(60_000))
+        assertEquals("shorter", 5_000L, limit(5_000))
     }
 }
