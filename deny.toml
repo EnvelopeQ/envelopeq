@@ -25,6 +25,10 @@ deny = [
   { crate = "hpke-rs-crypto", wrappers = ["envelopeq-core", "envelopeq-vectorgen", "hpke-rs", "hpke-rs-libcrux"] },
   { crate = "hpke-rs-rust-crypto" },
   { crate = "p521" },
+  # UniFFI is for ffi/ only, never for the core.
+  { crate = "uniffi", wrappers = ["envelopeq-ffi"] },
+  # Unmaintained, see `ignore` above: only the UniFFI code generator may bring it in.
+  { crate = "basic-toml", wrappers = ["askama_derive"] },
 ]
 
 [sources]

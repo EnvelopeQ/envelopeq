@@ -53,8 +53,10 @@ jobs:
     run: >-
       cargo fmt --all --check &&
       cargo clippy --locked --workspace --all-targets -- -D warnings &&
+      cargo clippy --locked -p envelopeq-ffi --features bindgen --all-targets -- -D warnings &&
       cargo test --locked --workspace &&
       cargo tree --locked -e features -p envelopeq-core > target/core-features.txt &&
+      cargo tree --locked -e features -p envelopeq-ffi >> target/core-features.txt &&
       ! grep -E 'feature "sys[-_]rng"|hpke-rs-rust-crypto|p521' target/core-features.txt &&
       cargo run --locked -p envelopeq-vectorgen -- --check &&
       cargo check --locked --manifest-path core/fuzz/Cargo.toml &&
@@ -165,6 +167,9 @@ features:
     paths:
       - "ffi/**"
     depends_on: [F12-core]
+    tests:
+      - "cargo clippy --locked -p envelopeq-ffi --features bindgen --all-targets -- -D warnings"
+      - "cargo test --locked --workspace"
 
   - id: F21-okhttp
     description: OkHttp integration for Android - sealing interceptor and manifest cache, no binding yet (T3.3)
