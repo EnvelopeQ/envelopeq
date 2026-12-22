@@ -47,6 +47,7 @@ jobs:
       - .cargo/**
       - core/**
       - ffi/**
+      - bindings/node/**
       - tools/**
       - test-vectors/**
     run: >-
@@ -83,6 +84,20 @@ jobs:
     run: >-
       cd integrations/okhttp &&
       ./gradlew --no-daemon test lint ktlintCheck detekt
+  node:
+    paths:
+      - bindings/node/**
+      - core/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - deny.toml
+    run: >-
+      cd bindings/node &&
+      npm ci &&
+      npm run build &&
+      npm test &&
+      npm run lint
 
 features:
   - id: F00-repo
@@ -151,6 +166,14 @@ features:
       - "integrations/okhttp/**"
     tests:
       - "cd integrations/okhttp && ./gradlew test lint ktlintCheck detekt"
+
+  - id: F50-node
+    description: Node binding, build side only - napi-rs crate, npm layout and prebuilds, no API yet (T3.4)
+    depends_on: [F12-core]
+    paths:
+      - "bindings/node/**"
+    tests:
+      - "cd bindings/node && npm ci && npm run build && npm test && npm run lint"
 
   - id: F90-android-demo-bank
     description: Android demo-bank app over plain HTTP, without the SDK yet (T2.10)

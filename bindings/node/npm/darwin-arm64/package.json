@@ -1,0 +1,25 @@
+{
+  "name": "@envelopeq/node-darwin-arm64",
+  "version": "0.0.0",
+  "private": true,
+  "cpu": [
+    "arm64"
+  ],
+  "main": "envelopeq.darwin-arm64.node",
+  "files": [
+    "envelopeq.darwin-arm64.node"
+  ],
+  "description": "EnvelopeQ for Node.js: hybrid post-quantum envelope encryption",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/envelopeq/envelopeq.git",
+    "directory": "bindings/node"
+  },
+  "os": [
+    "darwin"
+  ]
+}
