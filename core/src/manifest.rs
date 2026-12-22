@@ -412,6 +412,15 @@ mod tests {
     }
 
     #[test]
+    fn step_9_checks_every_key() {
+        // The second key has a suite that is not in 1.2; its `key_id` is checked too.
+        let mut d = with(|d| d.keys.push(key(OTHER, 9)));
+        assert_eq!(d.check(), None);
+        d.keys[1].id = Some([3; 16]);
+        assert_eq!(d.check(), Some(E::KeyIdMismatch));
+    }
+
+    #[test]
     fn steps_4_5_and_9_run_in_order() {
         // Each change makes an earlier step fail too, so the error moves to that step.
         let mut d = with(|d| d.keys[0].id = Some([3; 16]));
