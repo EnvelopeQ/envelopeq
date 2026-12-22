@@ -1,7 +1,7 @@
 {
   "name": "envelopeq-scripts",
   "private": true,
-  "description": "Repository tooling for EnvelopeQ (impact map check).",
+  "description": "Repository tooling for EnvelopeQ (impact map check, conformance checker).",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
