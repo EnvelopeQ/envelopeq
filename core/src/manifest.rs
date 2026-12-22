@@ -31,9 +31,9 @@ impl Policy {
 /// I/O: the caller keeps it across restarts and passes it to the next [`verify_manifest`].
 /// `Debug` prints the payload length only.
 ///
-/// The fields are not checked against each other, and a payload too short to name its signer
-/// counts as absent. The caller stores them together, atomically, and treats a state it cannot
-/// read back whole as a storage error: passing it on would switch off the rollback check.
+/// The fields are not checked against each other. The caller stores them together, atomically,
+/// and treats a state it cannot read back whole as a storage error. With a damaged payload,
+/// `serial` and `issued_at` still count, unless it names a signer that is not configured.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ManifestState {
     /// `serial` of the manifest.
@@ -48,10 +48,13 @@ impl ManifestState {
     /// Whether the signer of this state is one of `signers`. If not, the state counts as
     /// absent, and 2.3.3 requires the caller to delete it, also when the new manifest then
     /// fails: otherwise it would come back if that signer is configured again.
+    ///
+    /// Also true for a payload too short to name its signer: that is damaged storage, not a
+    /// removed signer, and must not switch off the rollback check.
     pub fn is_signer_configured(&self, signers: &[Signer]) -> bool {
         self.payload
             .get(1..17)
-            .is_some_and(|id| signers.iter().any(|s| s.id() == id))
+            .is_none_or(|id| signers.iter().any(|s| s.id() == id))
     }
 }
 
@@ -85,9 +88,14 @@ impl Manifest {
 /// [`Clock`](crate::Clock) and `stored` the state of the last manifest it accepted for this
 /// service. The caller also stops reading a body above [`MAX_MANIFEST`] bytes; here it is E301.
 ///
-/// On success the caller stores [`Manifest::state`]. It loads, verifies and stores under one
-/// lock per service: otherwise a slower call can put an older manifest over a newer one. It
-/// deletes `stored` when [`ManifestState::is_signer_configured`] is false, also on an error.
+/// After the call, in this order, the caller:
+/// 1. deletes `stored` if [`ManifestState::is_signer_configured`] is false, also on an error;
+/// 2. on success, stores [`Manifest::state`]. Deleting after this could remove the new state.
+///
+/// It loads, verifies, deletes and stores under one lock per service: otherwise a slower call
+/// can put an older manifest over a newer one.
+///
+/// A success holds for `now` only: 2.3.4 requires steps 6 and 7 again before every seal.
 ///
 /// ```
 /// use envelopeq_core::{EnvelopeError, verify_manifest};
@@ -641,12 +649,29 @@ mod tests {
         assert_eq!(verify(&ok[1..], &old), Some(E::MalformedManifest));
         assert!(!old.is_signer_configured(&configured));
 
-        let mut current = by(&configured[0]);
+        let current = by(&configured[0]);
         assert!(current.is_signer_configured(&configured));
         assert_eq!(verify(&ok, &current), Some(E::ManifestRollback));
-        current.payload.pop();
-        assert!(!current.is_signer_configured(&configured));
-        assert_eq!(verify(&ok, &current), None);
+    }
+
+    #[test]
+    fn a_state_too_short_to_name_its_signer_still_counts() {
+        let file = file();
+        let configured = signers(&file["signers"]);
+        let all = file["vectors"].as_array().unwrap();
+        let ok = hex(&all.iter().find(|v| v["id"] == "manifest-ok").unwrap()["manifest"]);
+        for len in [0, 1, 16] {
+            for (serial, issued_at, want) in [
+                (u64::MAX, NOW, Some(E::ManifestRollback)),
+                (0, u64::MAX, Some(E::ManifestNotValidNow)),
+                (0, NOW, None),
+            ] {
+                let stored = state(serial, issued_at, vec![1; len]);
+                assert!(stored.is_signer_configured(&configured), "{len}");
+                let got = verify_manifest(&ok, &configured, SERVICE, NOW, Some(&stored)).err();
+                assert_eq!(got, want, "{len} {serial}");
+            }
+        }
     }
 
     #[test]

@@ -26,8 +26,8 @@ policy, device signatures.
   pair (2.3.2). A bad signer key is a `ConfigError`.
 - `manifest`: `verify_manifest` runs the client checks of `spec/02-manifest-policy.md` 2.3.3 in
   order (E301 to E307, E309) against the stored `ManifestState`, and returns the state to store.
-  The caller fetches the manifest, stores the state and deletes it when
-  `is_signer_configured` is false. Key choice (2.3.4) and the effective policy are not here yet
+  The caller fetches the manifest, first deletes the old state when `is_signer_configured` is
+  false, and then stores the new one. Key choice (2.3.4) and the effective policy are not here yet
   (#15).
 - `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
   with the contract an implementation keeps.
