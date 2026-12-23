@@ -258,7 +258,7 @@ pub fn verify_manifest(
         .ok_or(EnvelopeError::UnknownSigner)?;
     // Step 3.
     let tbs = [MANIFEST_LABEL, &[0], payload].concat();
-    if !verify_hybrid(signer, &tbs, MANIFEST_LABEL, sigs) {
+    if !verify_hybrid(signer.key(), &tbs, MANIFEST_LABEL, sigs) {
         return Err(EnvelopeError::ManifestSignature);
     }
     let stored = stored.filter(|s| s.is_signer_configured(signers));
