@@ -11,34 +11,27 @@ use crate::ConfigError;
 /// Length of `sig_ecdsa || sig_mldsa` (2.1).
 pub(crate) const SIG_LEN: usize = 64 + 3309;
 
+/// The label of a `signer_id` (2.2).
 const SIGNER_LABEL: &[u8] = b"envelopeq signer";
 
-/// A manifest signer the client is configured with (2.2): an ECDSA P-256 and an ML-DSA-65
-/// public key, checked once when it is created.
-///
-/// ```
-/// use envelopeq_core::{ConfigError, Signer};
-///
-/// assert_eq!(Signer::new(&[0x04; 65], &[0; 1952]).unwrap_err(), ConfigError);
-/// ```
-pub struct Signer {
+/// A checked pair of public keys with its ID. `label` keeps the IDs of signers and other keys
+/// apart (2.2, 3.1).
+pub(crate) struct HybridKey {
     id: [u8; 16],
     ecdsa: p256::PublicKey,
     mldsa: MLDSA65VerificationKey,
 }
 
-impl Signer {
-    /// Checks the keys and computes the `signer_id`. `ecdsa` is an uncompressed SEC1 point
-    /// (`0x04 || x || y`, 65 bytes) and `mldsa` a FIPS 204 public key (1952 bytes). Any other
-    /// encoding, or a point that is not on the curve, is a [`ConfigError`].
-    pub fn new(ecdsa: &[u8], mldsa: &[u8]) -> Result<Self, ConfigError> {
+impl HybridKey {
+    /// Checks the keys as [`Signer::new`] says and computes the ID with `label`.
+    pub(crate) fn new(label: &[u8], ecdsa: &[u8], mldsa: &[u8]) -> Result<Self, ConfigError> {
         // libcrux also takes a compressed point and a raw `x || y`, which 2.2 does not allow.
         if ecdsa.len() != 65 || ecdsa.first() != Some(&0x04) {
             return Err(ConfigError);
         }
         let point = p256::PublicKey::try_from(ecdsa).map_err(|_| ConfigError)?;
         let vk = <[u8; 1952]>::try_from(mldsa).map_err(|_| ConfigError)?;
-        let digest = libcrux_sha2::sha256(&[SIGNER_LABEL, &[0], ecdsa, mldsa].concat());
+        let digest = libcrux_sha2::sha256(&[label, &[0], ecdsa, mldsa].concat());
         let mut id = [0; 16];
         id.copy_from_slice(&digest[..16]);
         Ok(Self {
@@ -48,9 +41,38 @@ impl Signer {
         })
     }
 
+    /// The ID, computed from the label and both keys.
+    pub(crate) fn id(&self) -> &[u8; 16] {
+        &self.id
+    }
+}
+
+/// A manifest signer the client is configured with (2.2): an ECDSA P-256 and an ML-DSA-65
+/// public key, checked once when it is created.
+///
+/// ```
+/// use envelopeq_core::{ConfigError, Signer};
+///
+/// assert_eq!(Signer::new(&[0x04; 65], &[0; 1952]).unwrap_err(), ConfigError);
+/// ```
+pub struct Signer(HybridKey);
+
+impl Signer {
+    /// Checks the keys and computes the `signer_id`. `ecdsa` is an uncompressed SEC1 point
+    /// (`0x04 || x || y`, 65 bytes) and `mldsa` a FIPS 204 public key (1952 bytes). Any other
+    /// encoding, or a point that is not on the curve, is a [`ConfigError`].
+    pub fn new(ecdsa: &[u8], mldsa: &[u8]) -> Result<Self, ConfigError> {
+        HybridKey::new(SIGNER_LABEL, ecdsa, mldsa).map(Self)
+    }
+
     /// The `signer_id` of 2.2, which a manifest names.
     pub fn id(&self) -> &[u8; 16] {
-        &self.id
+        self.0.id()
+    }
+
+    /// The keys, for [`verify_hybrid`].
+    pub(crate) fn key(&self) -> &HybridKey {
+        &self.0
     }
 }
 
@@ -58,16 +80,16 @@ impl Signer {
 impl fmt::Debug for Signer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Signer")
-            .field("id", &self.id)
+            .field("id", self.id())
             .finish_non_exhaustive()
     }
 }
 
 /// True only if both signatures of `sigs` (`sig_ecdsa || sig_mldsa`) verify over `tbs` with
-/// the keys of `signer` (2.3.2). `mldsa_ctx` is the ML-DSA context string. libcrux rejects an
+/// the keys of `key` (2.3.2). `mldsa_ctx` is the ML-DSA context string. libcrux rejects an
 /// `r` or `s` outside `[1, n - 1]`.
 pub(crate) fn verify_hybrid(
-    signer: &Signer,
+    key: &HybridKey,
     tbs: &[u8],
     mldsa_ctx: &[u8],
     sigs: &[u8; SIG_LEN],
@@ -80,11 +102,11 @@ pub(crate) fn verify_hybrid(
         DigestAlgorithm::Sha256,
         tbs,
         &p256::Signature::from_bytes(ecdsa),
-        &signer.ecdsa,
+        &key.ecdsa,
     )
     .is_ok();
     let mldsa_ok =
-        ml_dsa_65::verify(&signer.mldsa, tbs, mldsa_ctx, &MLDSA65Signature::new(mldsa)).is_ok();
+        ml_dsa_65::verify(&key.mldsa, tbs, mldsa_ctx, &MLDSA65Signature::new(mldsa)).is_ok();
     // Both always run, so the time does not show whether the other one verified. libcrux still
     // returns early on a malformed signature; T2.7 (#18) checks that against 3.5.
     ecdsa_ok & mldsa_ok
@@ -192,15 +214,15 @@ mod tests {
     fn both_signatures_must_verify() {
         let signer = signer();
         let (tbs, sigs) = signed("manifest-ok");
-        assert!(verify_hybrid(&signer, &tbs, CTX, &sigs));
+        assert!(verify_hybrid(signer.key(), &tbs, CTX, &sigs));
         for i in [0, 63, 64, SIG_LEN - 1] {
             let mut bad = sigs;
             bad[i] ^= 1;
-            assert!(!verify_hybrid(&signer, &tbs, CTX, &bad), "byte {i}");
+            assert!(!verify_hybrid(signer.key(), &tbs, CTX, &bad), "byte {i}");
         }
-        assert!(!verify_hybrid(&signer, &tbs[1..], CTX, &sigs));
+        assert!(!verify_hybrid(signer.key(), &tbs[1..], CTX, &sigs));
         for ctx in [&b""[..], b"envelopeq request"] {
-            assert!(!verify_hybrid(&signer, &tbs, ctx, &sigs));
+            assert!(!verify_hybrid(signer.key(), &tbs, ctx, &sigs));
         }
     }
 
@@ -213,7 +235,7 @@ mod tests {
             ("manifest-e303-ecdsa-s-eq-n", false),
         ] {
             let (tbs, sigs) = signed(id);
-            assert_eq!(verify_hybrid(&signer, &tbs, CTX, &sigs), want, "{id}");
+            assert_eq!(verify_hybrid(signer.key(), &tbs, CTX, &sigs), want, "{id}");
         }
     }
 }
