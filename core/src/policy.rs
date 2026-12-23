@@ -176,9 +176,9 @@ impl fmt::Debug for Request<'_> {
 /// [`Policy::server`] and `now` is the time of the server's [`Clock`](crate::Clock). Step 7 is
 /// [`open`](crate::open) with the returned parts, [`ServerKey::private_key`] and bound values.
 ///
-/// The checks of 3.5 (time, device signature, replay) must pass after the open and before the
-/// request has any side effect: this function and `open` alone give no replay protection.
-/// Those checks are not public until `ServerContext` (#23).
+/// The checks of 3.5 (request header, time, device signature, replay) must pass after the open
+/// and before the request has any side effect: this function and `open` alone give no replay
+/// protection. Those checks are not public until `ServerContext` (#23).
 ///
 /// The integration also checks the size against `Content-Length` and while it reads the body,
 /// before the whole body is in memory.
@@ -210,7 +210,8 @@ pub fn check_request<'a, 'k>(
     // Steps 2 to 4.
     let parts = parse_request(request.body, policy.max_envelope_size())?;
     // `Policy::server` rules this out, but a client's effective policy can have it (2.4.2).
-    // For such a policy the order does not hold: an unknown suite is E105 before this E104.
+    // For such a policy the order does not hold: an unknown suite (E105) or a short body (E103
+    // of step 4) comes before this E104.
     if policy.min_version() > VERSION {
         return Err(EnvelopeError::UnsupportedVersion);
     }

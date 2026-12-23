@@ -27,7 +27,6 @@ export const LANGUAGES = {
       { group: "request", check: "unencrypted_error", reason: "the server integrations write this response (2.6.1)" },
     ],
     pending: [
-      { issue: 16, group: "request", check: "open", count: 12 }, // steps 1 to 6 of 1.3.5 as one call
       { issue: 18, group: "request", check: "open", count: 15 }, // device signatures
       { issue: 18, group: "request", check: "encrypted_error", count: 11 },
       { issue: 82, group: "response", check: "open", count: 25 }, // 2.6.2 and 3.8 on the client

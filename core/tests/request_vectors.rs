@@ -1,9 +1,7 @@
 //! Runs `test-vectors/v1/request.json` against the core (spec 5.3).
 //!
-//! Every vector is put in one group by its expected result. A group that no task covers yet
-//! is counted but not run; its task (T2.1 codec, T2.4 manifest, T2.7 device) adds a case
-//! here. The asserted counts make a vector added later fail instead of being skipped
-//! silently.
+//! Every vector is put in one group by its expected result and runs through steps 1 to 6 of
+//! 1.3.5. The asserted counts make a vector added later fail instead of being skipped silently.
 //!
 //! The checks of 3.5 run on every vector that opens. A signed request that passes steps 1 to
 //! 3 stops there and is counted: step 4 is T2.7 (#18).
@@ -12,11 +10,10 @@ mod common;
 
 use std::collections::HashMap;
 
-use common::{Fixed, TestGuard, device_signatures, hex};
+use common::{Fixed, TestGuard, device_signatures, hex, request, server};
 use envelopeq_core::__vector_tests::{check_meta, record_request};
 use envelopeq_core::{
-    BoundValues, EnvelopeError, Response, Suite, open, open_response, parse_request, seal,
-    seal_response,
+    EnvelopeError, Response, Suite, check_request, open, open_response, seal, seal_response,
 };
 use serde_json::Value;
 
@@ -30,7 +27,7 @@ enum Group {
     Problem,
     /// Fails at step 7.
     E201,
-    /// Stops before step 7 (E1xx, E310): not run here.
+    /// Fails in steps 1 to 6 (E1xx, E310).
     BeforeOpen,
 }
 
@@ -48,38 +45,33 @@ fn group(v: &Value) -> Group {
 fn request_vectors() {
     let file: Value = serde_json::from_str(VECTORS).unwrap();
     let key = &file["server"]["keys"][0];
-    let (sk, pk) = (hex(&key["private_key"]), hex(&key["public_key"]));
+    let pk = hex(&key["public_key"]);
     let key_id: [u8; 16] = hex(&key["key_id"]).try_into().unwrap();
-    let max = usize::try_from(
-        file["server"]["policy"]["max_envelope_size"]
-            .as_u64()
-            .unwrap(),
-    )
-    .unwrap();
+    let (keys, policy) = server(&file);
+    let max = policy.max_envelope_size();
 
     let now = file["server"]["now"].as_u64().unwrap();
     let service = file["service"].as_str().unwrap().as_bytes();
 
     let mut counts = HashMap::new();
+    // Results of steps 1 to 6 by code.
+    let mut before_open: HashMap<&str, usize> = HashMap::new();
     // Results of 3.5 by code, "ok", or "step 4" for a signed request that waits for T2.7.
     let mut checks: HashMap<&str, usize> = HashMap::new();
     for v in file["vectors"].as_array().unwrap() {
         let id = v["id"].as_str().unwrap();
         let g = group(v);
         *counts.entry(g).or_insert(0) += 1;
+        let body = hex(&v["body"]);
+        let checked = check_request(&request(v, &body), &keys, &policy, now);
         if g == Group::BeforeOpen {
+            let code = checked.err().map(|e| e.code());
+            assert_eq!(code, v["expected"]["error"].as_str(), "{id}");
+            *before_open.entry(code.unwrap()).or_default() += 1;
             continue;
         }
-        let body = hex(&v["body"]);
-        let ct = v["envelopeq_content_type"].as_str().unwrap_or("");
-        let bound = BoundValues::new(
-            v["method"].as_str().unwrap().as_bytes(),
-            v["target"].as_str().unwrap().as_bytes(),
-            ct.as_bytes(),
-        )
-        .unwrap_or_else(|e| panic!("{id}: bound values: {e}"));
-        let parts = parse_request(&body, max).unwrap_or_else(|e| panic!("{id}: parse: {e}"));
-        let opened = open(&parts, &sk, &bound);
+        let (parts, bound, key) = checked.unwrap_or_else(|e| panic!("{id}: steps 1 to 6: {e}"));
+        let opened = open(&parts, key.private_key(), &bound);
 
         if g == Group::E201 {
             // Not unwrap_err: its panic would print the opened plaintext.
@@ -163,6 +155,16 @@ fn request_vectors() {
         (Group::BeforeOpen, 12),
     ];
     assert_eq!(counts, want.into_iter().collect(), "vector counts changed");
+    let want = [
+        ("E101", 3),
+        ("E102", 1),
+        ("E103", 2),
+        ("E104", 1),
+        ("E105", 1),
+        ("E106", 3),
+        ("E310", 1),
+    ];
+    assert_eq!(before_open, want.into(), "counts of steps 1 to 6 changed");
     let want = [
         ("ok", 2),
         ("E401", 4),
