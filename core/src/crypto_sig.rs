@@ -139,8 +139,7 @@ pub(crate) fn verify_hybrid(
         ml_dsa_65::verify(&key.mldsa, tbs, mldsa_ctx, &MLDSA65Signature::new(mldsa)).is_ok();
     // Both always run, so the time does not show whether the other one verified (3.5). libcrux
     // still returns early on a malformed signature. That depends only on bytes the sender chose,
-    // not on a key or on the other signature, and side channels inside libcrux are out of scope
-    // (O4 in spec/04-threat-model.md).
+    // not on a key or on the other signature, so the sender learns nothing new.
     ecdsa_ok & mldsa_ok
 }
 

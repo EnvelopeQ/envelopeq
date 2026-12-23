@@ -329,7 +329,8 @@ mod tests {
             assert_eq!(s.run(Some(&provider), &guard), "E405", "{name}");
             assert!(guard.1.lock().unwrap().is_empty(), "{name}");
             // An unknown device comes before a bad signature.
-            assert_eq!(s.run(None, &guard), "E404", "{name}");
+            let unknown = Provider(None, Mutex::default());
+            assert_eq!(s.run(Some(&unknown), &guard), "E404", "{name}");
         }
     }
 
