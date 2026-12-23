@@ -144,8 +144,8 @@ pub fn request<'a>(vector: &'a Value, body: &'a [u8]) -> Request<'a> {
     let header = |name: &str| vector[name].as_str().map(str::as_bytes);
     Request {
         content_type: header("content_type"),
-        method: header("method").unwrap_or_else(|| panic!("no method")),
-        target: header("target").unwrap_or_else(|| panic!("no target")),
+        method: header("method").unwrap_or_else(|| panic!("{}: no method", vector["id"])),
+        target: header("target").unwrap_or_else(|| panic!("{}: no target", vector["id"])),
         envelopeq_content_type: header("envelopeq_content_type"),
         body,
     }
