@@ -57,7 +57,7 @@ jobs:
       cargo test --locked --workspace &&
       cargo tree --locked -e features -p envelopeq-core > target/core-features.txt &&
       cargo tree --locked -e features -p envelopeq-ffi >> target/core-features.txt &&
-      ! grep -E 'feature "sys[-_]rng"|hpke-rs-rust-crypto|p521' target/core-features.txt &&
+      ! grep -E 'feature "sys[-_]rng"|hpke-rs-rust-crypto|p521|ffi-trace' target/core-features.txt &&
       cargo run --locked -p envelopeq-vectorgen -- --check &&
       cargo check --locked --manifest-path core/fuzz/Cargo.toml &&
       npm ci --prefix scripts &&

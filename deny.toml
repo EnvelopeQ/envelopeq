@@ -1,5 +1,10 @@
 # cargo deny check: licenses, sources, bans and RustSec advisories (covers cargo audit).
 
+[graph]
+# The UniFFI code generator is behind the `bindgen` feature of ffi/. Without this, a plain
+# `cargo deny check` skips it and reports its entries below as unused.
+all-features = true
+
 [advisories]
 unmaintained = "all"
 unsound = "all"
@@ -27,6 +32,8 @@ deny = [
   { crate = "p521" },
   # UniFFI is for ffi/ only, never for the core.
   { crate = "uniffi", wrappers = ["envelopeq-ffi"] },
+  { crate = "uniffi_core", wrappers = ["uniffi"] },
+  { crate = "uniffi_macros", wrappers = ["uniffi"] },
   # Unmaintained, see `ignore` above: only the UniFFI code generator may bring it in.
   { crate = "basic-toml", wrappers = ["askama_derive"] },
 ]
