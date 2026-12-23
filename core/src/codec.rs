@@ -655,6 +655,8 @@ mod tests {
             (E::MalformedMeta, "E401"),
             (E::ClockSkew, "E402"),
             (E::Replay, "E403"),
+            (E::UnknownDevice, "E404"),
+            (E::DeviceSignature, "E405"),
             (E::SignatureRequired, "E406"),
             (E::ReplayGuardUnavailable, "E407"),
         ];

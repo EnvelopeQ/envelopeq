@@ -104,6 +104,12 @@ pub enum EnvelopeError {
     /// E403: the `request_id` was already accepted for this service.
     #[error("request was already accepted")]
     Replay,
+    /// E404: the device is unknown or revoked, or its keys do not match its `device_id`.
+    #[error("unknown device")]
+    UnknownDevice,
+    /// E405: a device signature does not verify. It never says which of the two (3.5).
+    #[error("device signature does not verify")]
+    DeviceSignature,
     /// E406: a device signature is required, but the request is unsigned.
     #[error("device signature required")]
     SignatureRequired,
@@ -114,7 +120,7 @@ pub enum EnvelopeError {
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 34] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -145,6 +151,8 @@ impl EnvelopeError {
         Self::MalformedMeta,
         Self::ClockSkew,
         Self::Replay,
+        Self::UnknownDevice,
+        Self::DeviceSignature,
         Self::SignatureRequired,
         Self::ReplayGuardUnavailable,
     ];
@@ -182,6 +190,8 @@ impl EnvelopeError {
             Self::MalformedMeta => "E401",
             Self::ClockSkew => "E402",
             Self::Replay => "E403",
+            Self::UnknownDevice => "E404",
+            Self::DeviceSignature => "E405",
             Self::SignatureRequired => "E406",
             Self::ReplayGuardUnavailable => "E407",
         }
@@ -204,7 +214,7 @@ impl EnvelopeError {
         let status: u16 = match self {
             Self::MalformedMeta | Self::ClockSkew => 400,
             Self::Replay => 409,
-            Self::SignatureRequired => 403,
+            Self::UnknownDevice | Self::DeviceSignature | Self::SignatureRequired => 403,
             Self::ReplayGuardUnavailable => 503,
             _ => return None,
         };
@@ -251,6 +261,13 @@ mod tests {
                 &skew(9_223_372_036_854_775_807),
             ),
             (E::Replay, 5, 409, r#"{"status":409,"code":"E403"}"#),
+            (E::UnknownDevice, 5, 403, r#"{"status":403,"code":"E404"}"#),
+            (
+                E::DeviceSignature,
+                5,
+                403,
+                r#"{"status":403,"code":"E405"}"#,
+            ),
             (
                 E::SignatureRequired,
                 5,

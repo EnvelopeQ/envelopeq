@@ -3,15 +3,14 @@
 //! Every vector is put in one group by its expected result and runs through steps 1 to 6 of
 //! 1.3.5. The asserted counts make a vector added later fail instead of being skipped silently.
 //!
-//! The checks of 3.5 run on every vector that opens. A signed request that passes steps 1 to
-//! 3 stops there and is counted: step 4 is T2.7 (#18).
+//! The checks of 3.5 run on every vector that opens.
 
 mod common;
 
 use std::collections::HashMap;
 
-use common::{Fixed, TestGuard, device_signatures, hex, request, server};
-use envelopeq_core::__vector_tests::{check_meta, record_request};
+use common::{Fixed, TestDevices, TestGuard, device_signatures, hex, request, server};
+use envelopeq_core::__vector_tests::{check_device, check_meta, record_request};
 use envelopeq_core::{
     EnvelopeError, Response, Suite, check_request, open, open_response, seal, seal_response,
 };
@@ -51,12 +50,12 @@ fn request_vectors() {
     let max = policy.max_envelope_size();
 
     let now = file["server"]["now"].as_u64().unwrap();
-    let service = file["service"].as_str().unwrap().as_bytes();
+    let devices = TestDevices::new(&file);
 
     let mut counts = HashMap::new();
     // Results of steps 1 to 6 by code.
     let mut before_open: HashMap<&str, usize> = HashMap::new();
-    // Results of 3.5 by code, "ok", or "step 4" for a signed request that waits for T2.7.
+    // Results of 3.5 by code, or "ok".
     let mut checks: HashMap<&str, usize> = HashMap::new();
     for v in file["vectors"].as_array().unwrap() {
         let id = v["id"].as_str().unwrap();
@@ -101,25 +100,20 @@ fn request_vectors() {
         let expected = &v["expected"];
         let guard = TestGuard::new(&file, v);
         let want = expected.get("error").map_or("ok", |e| e.as_str().unwrap());
-        let checked = check_meta(&pt, now, device_signatures(v));
-        if matches!(&checked, Ok((meta, _)) if meta.device.is_some()) {
-            assert!(
-                ["ok", "E403", "E404", "E405", "E407"].contains(&want),
-                "{id}: passed steps 1 to 3, expected {want}"
-            );
-            *checks.entry("step 4").or_default() += 1;
-            continue;
-        }
         *checks.entry(want).or_default() += 1;
-        let result = checked.and_then(|(meta, app_body)| {
-            record_request(&guard, service, &meta)?;
-            Ok(app_body)
-        });
+        let result = check_meta(&pt, now, device_signatures(v))
+            .and_then(|c| check_device(c, Some(&devices), keys.service(), &parts, &bound))
+            .and_then(|a| record_request(&guard, keys.service(), a));
         match result {
-            Ok(app_body) => {
+            Ok((device_id, app_body)) => {
                 assert_eq!(want, "ok", "{id}: passed 3.5");
                 assert!(app_body == hex(&expected["body"]), "{id}: body differs");
-                assert!(expected["device_id"].is_null(), "{id}: device_id");
+                let want_id = &expected["device_id"];
+                let want_id = (!want_id.is_null()).then(|| hex(want_id));
+                assert!(
+                    device_id.map(|d| d.to_vec()) == want_id,
+                    "{id}: device_id differs"
+                );
             }
             Err(e) => {
                 assert_eq!(e.code(), want, "{id}");
@@ -166,12 +160,14 @@ fn request_vectors() {
     ];
     assert_eq!(before_open, want.into(), "counts of steps 1 to 6 changed");
     let want = [
-        ("ok", 2),
+        ("ok", 6),
         ("E401", 4),
         ("E402", 3),
-        ("E403", 1),
+        ("E403", 2),
+        ("E404", 3),
+        ("E405", 6),
         ("E406", 1),
-        ("step 4", 15),
+        ("E407", 1),
     ];
     assert_eq!(checks, want.into(), "counts of the 3.5 checks changed");
 }

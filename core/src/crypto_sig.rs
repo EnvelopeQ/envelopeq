@@ -1,5 +1,6 @@
 //! Hybrid signatures: ECDSA P-256 with SHA-256 and ML-DSA-65, both from libcrux. The keys of
-//! a manifest signer (spec 2.2) and the check of a signature pair (2.3.2).
+//! a manifest signer (spec 2.2) and of a device (3.1), the bytes a device signs (3.3), and the
+//! check of a signature pair (2.3.2).
 
 use core::fmt;
 
@@ -7,15 +8,20 @@ use libcrux_ecdsa::{DigestAlgorithm, p256};
 use libcrux_ml_dsa::ml_dsa_65::{self, MLDSA65Signature, MLDSA65VerificationKey};
 
 use crate::ConfigError;
+use crate::codec::{BoundValues, HDR_LEN};
 
 /// Length of `sig_ecdsa || sig_mldsa` (2.1).
 pub(crate) const SIG_LEN: usize = 64 + 3309;
 
+/// The ML-DSA context string of a device signature, and the label of its `tbs` (3.3).
+pub(crate) const DEVICE_SIG_LABEL: &[u8] = b"envelopeq device sig";
+
 /// The label of a `signer_id` (2.2).
 const SIGNER_LABEL: &[u8] = b"envelopeq signer";
+/// The label of a `device_id` (3.1).
+pub(crate) const DEVICE_LABEL: &[u8] = b"envelopeq device id";
 
-/// A checked pair of public keys with its ID. `label` keeps the IDs of signers and other keys
-/// apart (2.2, 3.1).
+/// The public keys of a signer (2.2) or a device (3.1), checked, with their ID.
 pub(crate) struct HybridKey {
     id: [u8; 16],
     ecdsa: p256::PublicKey,
@@ -41,7 +47,7 @@ impl HybridKey {
         })
     }
 
-    /// The ID, computed from the label and both keys.
+    /// The `signer_id` or `device_id`.
     pub(crate) fn id(&self) -> &[u8; 16] {
         &self.id
     }
@@ -85,6 +91,30 @@ impl fmt::Debug for Signer {
     }
 }
 
+/// `tbs` of 3.3: the bytes that both signatures of a device cover.
+pub(crate) fn device_tbs(
+    hdr: &[u8; HDR_LEN],
+    enc: &[u8],
+    bound: &BoundValues<'_>,
+    timestamp: u64,
+    request_id: &[u8; 16],
+    device_id: &[u8; 16],
+    body: &[u8],
+) -> Vec<u8> {
+    [
+        DEVICE_SIG_LABEL,
+        &[0],
+        hdr,
+        enc,
+        &bound.aad(), // lp(method) || lp(target) || lp(content_type)
+        &timestamp.to_be_bytes(),
+        request_id,
+        device_id,
+        &libcrux_sha2::sha256(body),
+    ]
+    .concat()
+}
+
 /// True only if both signatures of `sigs` (`sig_ecdsa || sig_mldsa`) verify over `tbs` with
 /// the keys of `key` (2.3.2). `mldsa_ctx` is the ML-DSA context string. libcrux rejects an
 /// `r` or `s` outside `[1, n - 1]`.
@@ -107,8 +137,10 @@ pub(crate) fn verify_hybrid(
     .is_ok();
     let mldsa_ok =
         ml_dsa_65::verify(&key.mldsa, tbs, mldsa_ctx, &MLDSA65Signature::new(mldsa)).is_ok();
-    // Both always run, so the time does not show whether the other one verified. libcrux still
-    // returns early on a malformed signature; T2.7 (#18) checks that against 3.5.
+    // Both always run, so the time does not show whether the other one verified (3.5). libcrux
+    // still returns early on a malformed signature. That depends only on bytes the sender chose,
+    // not on a key or on the other signature, and side channels inside libcrux are out of scope
+    // (O4 in spec/04-threat-model.md).
     ecdsa_ok & mldsa_ok
 }
 
@@ -208,6 +240,17 @@ mod tests {
         for bad in [&mldsa[..1951], &long, &[]] {
             assert_eq!(Signer::new(&ecdsa, bad).err(), Some(ConfigError));
         }
+    }
+
+    #[test]
+    fn signer_and_device_ids_of_the_same_keys_differ() {
+        let file: Value =
+            serde_json::from_str(include_str!("../../test-vectors/v1/request.json")).unwrap();
+        let d = &file["device_keys"][0];
+        let (ecdsa, mldsa) = (field(d, "ecdsa_public_key"), field(d, "mldsa_public_key"));
+        let device = HybridKey::new(DEVICE_LABEL, &ecdsa, &mldsa).unwrap();
+        assert_eq!(device.id().as_slice(), field(d, "device_id"));
+        assert_ne!(device.id(), Signer::new(&ecdsa, &mldsa).unwrap().id());
     }
 
     #[test]

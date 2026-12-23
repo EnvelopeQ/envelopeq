@@ -8,8 +8,10 @@
 
 mod common;
 
-use common::{Fixed, TestGuard, device_signatures, hex, request, server as server_config};
-use envelopeq_core::__vector_tests::{check_meta, record_request};
+use common::{
+    Fixed, TestDevices, TestGuard, device_signatures, hex, request, server as server_config,
+};
+use envelopeq_core::__vector_tests::{check_device, check_meta, record_request};
 use envelopeq_core::{
     BoundValues, EnvelopeError, ManifestState, Policy, RequestContext, Response, Signer, Suite,
     check_request, open, open_response, seal, seal_response, verify_manifest,
@@ -20,8 +22,6 @@ const REQUEST: &str = include_str!("../../test-vectors/v1/request.json");
 const RESPONSE: &str = include_str!("../../test-vectors/v1/response.json");
 const MANIFEST: &str = include_str!("../../test-vectors/v1/manifest.json");
 
-/// Step 4 of 3.5, the device signature (T2.7).
-const DEVICE_SIGNATURE: u32 = 18;
 /// What the client makes of an error response: 2.6.2 and 3.8.
 const ERROR_RESPONSE: u32 = 82;
 
@@ -100,9 +100,10 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
     let envelope = hex(&v["body"]);
     let (keys, policy) = server_config(file);
     let now = number(&server["now"]);
-    let opened = check_request(&request(v, &envelope), &keys, &policy, now)
-        .and_then(|(parts, bound, key)| open(&parts, key.private_key(), &bound));
-    let (plaintext, ctx) = match opened {
+    let opened = check_request(&request(v, &envelope), &keys, &policy, now).and_then(
+        |(parts, bound, key)| Ok((open(&parts, key.private_key(), &bound)?, parts, bound)),
+    );
+    let ((plaintext, ctx), parts, bound) = match opened {
         Ok(_) if before_3_5 => return both(Fail("ok", None)),
         Ok(opened) => opened,
         Err(e) => return both(same_code(e, want)),
@@ -116,30 +117,19 @@ fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
         return both(Fail("ok", Some("plaintext")));
     }
 
-    let checked = check_meta(&plaintext, now, device_signatures(v));
-    let in_steps_1_to_3 = matches!(want, Some("E401" | "E402" | "E406"));
-    if let Ok((meta, body)) = &checked
-        && let Some(device) = &meta.device
-        && !in_steps_1_to_3
-    {
-        return both(if want.is_none() && *body != hex(&expected["body"]) {
-            Fail("ok", Some("body"))
-        } else if want.is_none() && device.device_id[..] != hex(&expected["device_id"]) {
-            Fail("ok", Some("device_id"))
-        } else {
-            NotImplemented(DEVICE_SIGNATURE)
-        });
-    }
     let guard = TestGuard::new(file, v);
-    let result = checked.and_then(|(meta, body)| {
-        record_request(&guard, text(&file["service"]).as_bytes(), &meta)?;
-        Ok(body)
-    });
+    let devices = TestDevices::new(file);
+    let result = check_meta(&plaintext, now, device_signatures(v))
+        .and_then(|c| check_device(c, Some(&devices), keys.service(), &parts, &bound))
+        .and_then(|a| record_request(&guard, keys.service(), a));
     match result {
         Ok(_) if want.is_some() => both(Fail("ok", None)),
-        Ok(body) if body != hex(&expected["body"]) => both(Fail("ok", Some("body"))),
-        // Only unsigned requests get here.
-        Ok(_) => both(same("device_id", expected["device_id"].is_null())),
+        Ok((_, body)) if body != hex(&expected["body"]) => both(Fail("ok", Some("body"))),
+        Ok((device_id, _)) => {
+            let want = &expected["device_id"];
+            let want = (!want.is_null()).then(|| hex(want));
+            both(same("device_id", device_id.map(|d| d.to_vec()) == want))
+        }
         // A positive vector has no `status` and `problem` to compare.
         Err(e) if want.is_none() => both(same_code(e, want)),
         Err(e) => (same_code(e, want), encrypted_error(&ctx, e, now, expected)),
