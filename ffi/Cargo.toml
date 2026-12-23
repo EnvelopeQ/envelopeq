@@ -19,14 +19,8 @@ required-features = ["bindgen"]
 # The code generator. A feature, so that its dependencies stay out of the shipped library.
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
-# The workspace table with one change: `forbid` rejects the `#[allow(unsafe_code)]` in the
-# code that UniFFI expands to, `deny` does not.
-[lints.rust]
-unsafe_code = "deny"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 envelopeq-core = { path = "../core", version = "0.0.0" }

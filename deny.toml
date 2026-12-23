@@ -38,6 +38,12 @@ deny = [
   { crate = "basic-toml", wrappers = ["askama_derive"] },
 ]
 
+# `ffi-trace` prints buffer pointers and panic messages to stdout. Checked here and not with
+# `cargo tree`, which sees only the host target.
+[[bans.features]]
+crate = "uniffi_core"
+deny = ["ffi-trace"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
