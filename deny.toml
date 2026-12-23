@@ -1,5 +1,10 @@
 # cargo deny check: licenses, sources, bans and RustSec advisories (covers cargo audit).
 
+[graph]
+# The UniFFI code generator is behind the `bindgen` feature of ffi/. Without this, a plain
+# `cargo deny check` skips it and reports its entries below as unused.
+all-features = true
+
 [advisories]
 unmaintained = "all"
 unsound = "all"
@@ -9,6 +14,9 @@ ignore = [
   # (core-models -> hax-lib 0.3.7), and no libcrux release drops it yet. Remove the entry
   # once libcrux no longer depends on hax-lib 0.3.
   { id = "RUSTSEC-2026-0173", reason = "build-time proc-macro under libcrux, no fixed release" },
+  # basic-toml is unmaintained. Only the UniFFI code generator uses it (uniffi_bindgen ->
+  # askama), never the shipped library. Remove the entry once askama no longer depends on it.
+  { id = "RUSTSEC-2026-0374", reason = "build-time only, under uniffi_bindgen, no fixed release" },
 ]
 
 [bans]
@@ -22,7 +30,19 @@ deny = [
   { crate = "hpke-rs-crypto", wrappers = ["envelopeq-core", "envelopeq-vectorgen", "hpke-rs", "hpke-rs-libcrux"] },
   { crate = "hpke-rs-rust-crypto" },
   { crate = "p521" },
+  # UniFFI is for ffi/ only, never for the core.
+  { crate = "uniffi", wrappers = ["envelopeq-ffi"] },
+  { crate = "uniffi_core", wrappers = ["uniffi"] },
+  { crate = "uniffi_macros", wrappers = ["uniffi"] },
+  # Unmaintained, see `ignore` above: only the UniFFI code generator may bring it in.
+  { crate = "basic-toml", wrappers = ["askama_derive"] },
 ]
+
+# `ffi-trace` prints buffer pointers and panic messages to stdout. Checked here and not with
+# `cargo tree`, which sees only the host target.
+[[bans.features]]
+crate = "uniffi_core"
+deny = ["ffi-trace"]
 
 [sources]
 unknown-registry = "deny"
@@ -36,4 +56,16 @@ exceptions = [
   { allow = ["MPL-2.0"], crate = "hpke-rs" },
   { allow = ["MPL-2.0"], crate = "hpke-rs-crypto" },
   { allow = ["MPL-2.0"], crate = "hpke-rs-libcrux" },
+  # UniFFI, for ffi/ only (T3.1, T3.2): used unmodified.
+  { allow = ["MPL-2.0"], crate = "uniffi" },
+  { allow = ["MPL-2.0"], crate = "uniffi_bindgen" },
+  { allow = ["MPL-2.0"], crate = "uniffi_core" },
+  { allow = ["MPL-2.0"], crate = "uniffi_internal_macros" },
+  { allow = ["MPL-2.0"], crate = "uniffi_macros" },
+  { allow = ["MPL-2.0"], crate = "uniffi_meta" },
+  { allow = ["MPL-2.0"], crate = "uniffi_parse_rs" },
+  { allow = ["MPL-2.0"], crate = "uniffi_pipeline" },
+  { allow = ["MPL-2.0"], crate = "uniffi_udl" },
+  # Build-time only, under uniffi_bindgen. The LLVM exception only adds permissions.
+  { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]
