@@ -24,7 +24,10 @@ public class MainActivity : ComponentActivity() {
         // Kept across rotation, so the screens' view models and the base URL field share one DemoBank.
         val bank =
             holder.bank ?: DemoBank(
-                baseUrl = intent.getStringExtra("baseUrl") ?: DEFAULT_BASE_URL,
+                baseUrl =
+                    savedInstanceState?.getString(STATE_BASE_URL)
+                        ?: intent.getStringExtra("baseUrl")
+                        ?: DEFAULT_BASE_URL,
                 pin = intent.getStringExtra("pin") ?: DEMO_PIN,
                 canary = intent.getStringExtra("canary").orEmpty(),
                 log = { Log.i(TAG, it) },
@@ -32,8 +35,15 @@ public class MainActivity : ComponentActivity() {
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { DemoBankApp(bank) } } }
     }
 
+    /** Keeps an edited base URL when the process is killed in the background. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        holder.bank?.let { outState.putString(STATE_BASE_URL, it.baseUrl.value) }
+    }
+
     private companion object {
         const val TAG = "demobank"
+        const val STATE_BASE_URL = "baseUrl"
         const val DEFAULT_BASE_URL = "http://10.0.2.2:8080/"
 
         // Synthetic test data, the default DEMO_PIN of the T2.11 demo server.

@@ -152,6 +152,20 @@ class ViewModelsTest {
     }
 
     @Test
+    fun anInvalidAmountDuringAPaymentIsIgnored() {
+        server.enqueue(json(201, """{"paymentId":"pay-1","status":"accepted"}"""))
+        val vm = PayViewModel(pausedBank())
+        vm.pay(toIban = "DE89370400440532013000", amount = "1250", reference = "rent")
+
+        vm.pay(toIban = "DE89370400440532013000", amount = "abc", reference = "rent")
+
+        assertEquals("running", vm.outcome.value)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("ok", vm.outcome.value)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun aNewCallReplacesTheOldOutcomeAtOnce() {
         server.enqueue(json(200, """{"verified":true}"""))
         server.enqueue(json(200, """{"verified":false}"""))

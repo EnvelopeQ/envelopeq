@@ -96,6 +96,7 @@ private fun PinScreen(vm: PinViewModel) {
         value = pin,
         onValueChange = { pin = it },
         label = { Text("PIN") },
+        singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
     )

@@ -91,10 +91,9 @@ public class AccountsViewModel(
 public abstract class OutcomeViewModel : ViewModel() {
     private var job: Job? = null
 
-    /** Outcome of the last call, null before the first. */
-    protected val mutableOutcome: MutableStateFlow<String?> = MutableStateFlow(null)
+    private val mutableOutcome = MutableStateFlow<String?>(null)
 
-    /** The outcome line shown on screen. */
+    /** The outcome line of the last call, null before the first. */
     public val outcome: StateFlow<String?> = mutableOutcome.asStateFlow()
 
     /** Runs [call] and shows the outcome it returns. Does nothing while an earlier call is running. */
@@ -115,13 +114,16 @@ public class PayViewModel(
         amount: String,
         reference: String,
     ) {
-        val minor = amount.trim().toLongOrNull()?.takeIf { it > 0 }
-        if (minor == null) {
-            mutableOutcome.value = "error invalid amount"
-            return
+        // Validated inside the call, so a tap during a payment cannot replace its outcome.
+        launchCall {
+            val minor = amount.trim().toLongOrNull()?.takeIf { it > 0 }
+            if (minor == null) {
+                "error invalid amount"
+            } else {
+                val payment = PaymentRequest("acc-1", toIban.trim(), minor, "EUR", reference)
+                bank.api()?.pay(payment)?.let(::outcome) ?: INVALID_BASE_URL
+            }
         }
-        val payment = PaymentRequest("acc-1", toIban.trim(), minor, "EUR", reference)
-        launchCall { bank.api()?.pay(payment)?.let(::outcome) ?: INVALID_BASE_URL }
     }
 }
 
