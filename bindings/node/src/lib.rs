@@ -10,4 +10,6 @@
 mod callbacks;
 mod options;
 mod server;
+#[cfg(feature = "vector-tests")]
+mod vector_tests;
 mod workers;

@@ -54,6 +54,7 @@ jobs:
       cargo fmt --all --check &&
       cargo clippy --locked --workspace --all-targets -- -D warnings &&
       cargo clippy --locked -p envelopeq-ffi --features bindgen --all-targets -- -D warnings &&
+      cargo clippy --locked -p envelopeq-node --features vector-tests --all-targets -- -D warnings &&
       cargo test --locked --workspace &&
       cargo tree --locked -e features -p envelopeq-core > target/core-features.txt &&
       cargo tree --locked -e features -p envelopeq-ffi >> target/core-features.txt &&
@@ -115,7 +116,10 @@ jobs:
       npm_new_version=0.0.0 npm run build &&
       git diff --exit-code index.js index.d.ts &&
       npm test &&
-      npm run lint
+      npm run lint &&
+      npm run build:conformance &&
+      npm ci --prefix ../../scripts &&
+      ../../scripts/conformance node
   node-http:
     paths: [integrations/node/**]
     run: >-
@@ -226,12 +230,14 @@ features:
       - "cd integrations/okhttp && ./gradlew test lint ktlintCheck detekt"
 
   - id: F50-node
-    description: Node binding - napi-rs crate, npm layout, prebuilds, server options, open and seal, no conformance run yet (T3.4)
+    description: Node binding - napi-rs crate, npm layout, prebuilds, server options, open and seal, conformance of the server checks, no client yet (T3.4)
     depends_on: [F12-core]
     paths:
       - "bindings/node/**"
     tests:
       - "cd bindings/node && npm ci && npm_new_version=0.0.0 npm run build && git diff --exit-code index.js index.d.ts && npm test && npm run lint"
+      - "cargo clippy --locked -p envelopeq-node --features vector-tests --all-targets -- -D warnings"
+      - "cd bindings/node && npm ci && npm run build:conformance && cd ../.. && npm ci --prefix scripts && scripts/conformance node"
 
   - id: F51-node-http
     description: Node server integrations - Redis replay guard, no middleware yet (T3.5)
