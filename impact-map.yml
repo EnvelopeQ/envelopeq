@@ -226,7 +226,7 @@ features:
       - "cd integrations/okhttp && ./gradlew test lint ktlintCheck detekt"
 
   - id: F50-node
-    description: Node binding - napi-rs crate, npm layout, prebuilds, server options and head check, no open yet (T3.4)
+    description: Node binding - napi-rs crate, npm layout, prebuilds, server options, open and seal, no conformance run yet (T3.4)
     depends_on: [F12-core]
     paths:
       - "bindings/node/**"

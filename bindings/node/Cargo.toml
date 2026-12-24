@@ -21,6 +21,8 @@ expect_used = "deny"
 
 [dependencies]
 envelopeq-core = { path = "../../core", version = "0.0.0" }
+# Randomness of the operating system, for the responses that the server encrypts.
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
 # napi8: Node-API 8, in every supported Node. dyn-symbols: the Node-API symbols are looked
 # up at load time, so `cargo test --workspace` links on every OS.
 napi = { version = "3.18.0", default-features = false, features = ["dyn-symbols", "napi8"] }

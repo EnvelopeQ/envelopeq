@@ -2,14 +2,21 @@
 //! into the error message, and a value here can be a private key.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use envelopeq_core::{
-    Clock, DeviceKeyProvider, DeviceKeys, DeviceSignatures, Insert, Partition, Policy, ReplayGuard,
-    ServerConfig, ServerContext, ServerKey, ServerKeys, Suite,
+    Clock, DeviceKeyProvider, DeviceSignatures, Policy, ServerConfig, ServerContext, ServerKey,
+    ServerKeys, Suite,
 };
-use napi::bindgen_prelude::{FromNapiValue, JsObjectValue, JsValue, Object, Uint8Array, Unknown};
+use napi::bindgen_prelude::{
+    FromNapiValue, Function, JsObjectValue, JsValue, JsValuesTupleIntoVec, Object, Uint8Array,
+    Unknown,
+};
 use napi::{Env, Error, Status, ValueType};
 use zeroize::Zeroizing;
+
+use crate::callbacks::{JsClock, JsDeviceKeys, JsReplayGuard, SystemClock};
+use crate::workers::Workers;
 
 /// Why a value was refused. The text names the option and never contains its value.
 pub(crate) enum Fault {
@@ -38,8 +45,8 @@ impl Fault {
 
 type Result<T> = core::result::Result<T, Fault>;
 
-/// Checks the options and builds the core's server context.
-pub(crate) fn server_context(options: Unknown<'_>) -> Result<ServerContext> {
+/// Checks the options and builds the core's server context and the threads for it.
+pub(crate) fn server(options: Unknown<'_>) -> Result<(ServerContext, Workers)> {
     let options = Fields::new(options, "options", "")?;
 
     let service = options.required("service", "a string", text)?;
@@ -72,52 +79,51 @@ pub(crate) fn server_context(options: Unknown<'_>) -> Result<ServerContext> {
         )?
         .unwrap_or_default();
 
-    let guard = options.required("replayGuard", "an object", Some)?;
-    Fields::new(guard, "replayGuard", "replayGuard.")?.required("insert", FUNCTION, function)?;
-    let devices = options.optional("deviceKeys", FUNCTION, function)?;
-    options.optional("clock", FUNCTION, function)?;
-    // Only checked: `open` will use them.
-    for (name, min) in [
-        ("callbackTimeoutMs", 1),
-        ("maxConcurrentOpens", 1),
-        ("maxWaitingOpens", 0),
-    ] {
+    // At most `u32::MAX`, which fits on every supported platform.
+    let limit = |name, min, default: usize| {
         let expected = format!("an integer from {min} to {}", u32::MAX);
-        options.optional(name, &expected, |v| integer(v, min, u32::MAX.into()))?;
-    }
+        options
+            .optional(name, &expected, |v| integer(v, min, u32::MAX.into()))
+            .map(|n| n.map_or(default, |n| n as usize))
+    };
+    let workers = Workers::new(
+        limit("maxConcurrentOpens", 1, 64)?,
+        limit("maxWaitingOpens", 0, 192)?,
+    );
+    let timeout = Duration::from_millis(limit("callbackTimeoutMs", 1, 5000)? as u64);
 
-    ServerContext::new(ServerConfig {
+    // The functions found here are the ones that are called: no property is read again.
+    let unusable =
+        |name: &'static str| move |_| Fault::Type(format!("{name} cannot be used as a function"));
+    let guard = options.required("replayGuard", "an object", Some)?;
+    let guard = Fields::new(guard, "replayGuard", "replayGuard.")?;
+    let insert = guard.required("insert", FUNCTION, function)?;
+    let replay_guard = JsReplayGuard::new(insert, guard.object, timeout)
+        .map_err(unusable("replayGuard.insert"))?;
+    let devices = options
+        .optional("deviceKeys", FUNCTION, function)?
+        .map(|find| JsDeviceKeys::new(find, options.object, timeout))
+        .transpose()
+        .map_err(unusable("deviceKeys"))?;
+    let clock: Arc<dyn Clock> = match options.optional("clock", FUNCTION, function)? {
+        Some(clock) => {
+            Arc::new(JsClock::new(clock, options.object, timeout).map_err(unusable("clock"))?)
+        }
+        None => Arc::new(SystemClock),
+    };
+
+    let context = ServerContext::new(ServerConfig {
         keys,
         policy,
         device_signatures,
-        replay_guard: Arc::new(NotCalled),
-        devices: devices.map(|()| Arc::new(NotCalled) as Arc<dyn DeviceKeyProvider>),
-        clock: Arc::new(NotCalled),
+        replay_guard: Arc::new(replay_guard),
+        devices: devices.map(|d| Arc::new(d) as Arc<dyn DeviceKeyProvider>),
+        clock,
     })
     .map_err(|_| {
         Fault::Config("deviceKeys is required unless deviceSignatures is \"optional\"".into())
-    })
-}
-
-/// Stands for the callbacks until `open` exists (T3.4, #26). Every answer refuses the request.
-struct NotCalled;
-
-impl ReplayGuard for NotCalled {
-    fn insert(&self, _: &[u8], _: Partition<'_>, _: &[u8; 16], _: u64) -> Insert {
-        Insert::Unavailable
-    }
-}
-
-impl DeviceKeyProvider for NotCalled {
-    fn keys(&self, _: &[u8], _: &[u8; 16]) -> Option<DeviceKeys> {
-        None
-    }
-}
-
-impl Clock for NotCalled {
-    fn now(&self) -> u64 {
-        u64::MAX
-    }
+    })?;
+    Ok((context, workers))
 }
 
 fn server_key(key: &Fields<'_>) -> Result<ServerKey> {
@@ -139,17 +145,9 @@ fn server_key(key: &Fields<'_>) -> Result<ServerKey> {
 }
 
 fn server_policy(policy: &Fields<'_>) -> Result<Policy> {
-    // A misspelled limit must not silently become the default. The other objects may have more
-    // fields: callbacks can use them through `this`.
-    let known = ["suites", "minVersion", "maxEnvelopeSize", "maxLifetime"];
-    let names =
-        Object::keys(&policy.object).map_err(|_| Fault::Type("policy cannot be read".into()))?;
-    if !names.iter().all(|name| known.contains(&name.as_str())) {
-        return Err(Fault::Type(format!(
-            "policy has an unknown field; the fields are {}",
-            known.join(", ")
-        )));
-    }
+    // A misspelled limit must not silently become the default. The options and the guard may have
+    // more fields: callbacks can use them through `this`.
+    policy.only(&["suites", "minVersion", "maxEnvelopeSize", "maxLifetime"])?;
 
     let floor = Policy::FLOOR;
     let suites = policy
@@ -186,10 +184,10 @@ fn server_policy(policy: &Fields<'_>) -> Result<Policy> {
 const FUNCTION: &str = "a function";
 const SUITE: &str = "\"XWingSha256Aes256Gcm\"";
 /// `Number.MAX_SAFE_INTEGER`.
-const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// An object of the options. `undefined` is an absent field, `null` a wrong value.
-struct Fields<'a> {
+/// An object from JavaScript. `undefined` is an absent field, `null` a wrong value.
+pub(crate) struct Fields<'a> {
     object: Object<'a>,
     /// What messages call the object itself.
     name: String,
@@ -198,7 +196,7 @@ struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
-    fn new(value: Unknown<'a>, name: &str, prefix: &str) -> Result<Self> {
+    pub(crate) fn new(value: Unknown<'a>, name: &str, prefix: &str) -> Result<Self> {
         let object = of_type(value, ValueType::Object)
             .filter(|v| matches!(v.is_array(), Ok(false)))
             .and_then(|v| v.coerce_to_object().ok());
@@ -207,6 +205,20 @@ impl<'a> Fields<'a> {
             name: name.into(),
             prefix: prefix.into(),
         })
+    }
+
+    /// Refuses the object if it has a field that is not in `known`.
+    pub(crate) fn only(&self, known: &[&str]) -> Result<()> {
+        let names = Object::keys(&self.object)
+            .map_err(|_| Fault::Type(format!("{} cannot be read", self.name)))?;
+        if names.iter().all(|name| known.contains(&name.as_str())) {
+            return Ok(());
+        }
+        Err(Fault::Type(format!(
+            "{} has an unknown field; the fields are {}",
+            self.name,
+            known.join(", ")
+        )))
     }
 
     fn path(&self, field: &str) -> String {
@@ -220,7 +232,7 @@ impl<'a> Fields<'a> {
     }
 
     /// The field through `convert`, which gives `None` for a wrong value.
-    fn optional<T>(
+    pub(crate) fn optional<T>(
         &self,
         field: &str,
         expected: &str,
@@ -231,7 +243,7 @@ impl<'a> Fields<'a> {
             .transpose()
     }
 
-    fn required<T>(
+    pub(crate) fn required<T>(
         &self,
         field: &str,
         expected: &str,
@@ -242,7 +254,7 @@ impl<'a> Fields<'a> {
     }
 
     /// A `Uint8Array` of `len` bytes, checked before `convert` copies it.
-    fn bytes<T>(
+    pub(crate) fn bytes<T>(
         &self,
         field: &str,
         len: usize,
@@ -250,12 +262,7 @@ impl<'a> Fields<'a> {
     ) -> Result<T> {
         let expected = format!("a Uint8Array of {len} bytes, not in shared memory");
         self.required(field, &expected, |v| {
-            // Another thread can write to a SharedArrayBuffer while Rust reads it.
-            let buffer: Unknown = v.coerce_to_object().ok()?.get("buffer").ok()??;
-            if !buffer.is_arraybuffer().ok()? {
-                return None;
-            }
-            let bytes = Uint8Array::from_unknown(v).ok()?;
+            let bytes = byte_array(v)?;
             (bytes.len() == len).then(|| convert(&bytes)).flatten()
         })
     }
@@ -286,8 +293,27 @@ fn of_type(value: Unknown<'_>, expected: ValueType) -> Option<Unknown<'_>> {
     (value.get_type().ok()? == expected).then_some(value)
 }
 
-fn function(value: Unknown<'_>) -> Option<()> {
-    of_type(value, ValueType::Function).map(|_| ())
+fn function<'a, Args: JsValuesTupleIntoVec>(
+    value: Unknown<'a>,
+) -> Option<Function<'a, Args, Unknown<'static>>> {
+    Function::from_unknown(of_type(value, ValueType::Function)?).ok()
+}
+
+pub(crate) fn boolean(value: Unknown<'_>) -> Option<bool> {
+    bool::from_unknown(of_type(value, ValueType::Boolean)?).ok()
+}
+
+/// What messages call the type of [`byte_array`].
+pub(crate) const BYTES: &str = "a Uint8Array, not in shared memory";
+
+/// A `Uint8Array`. Not in a `SharedArrayBuffer`: another thread can write to it while Rust reads.
+pub(crate) fn byte_array(value: Unknown<'_>) -> Option<Uint8Array> {
+    let value = of_type(value, ValueType::Object)?;
+    let buffer: Unknown = value.coerce_to_object().ok()?.get("buffer").ok()??;
+    if !buffer.is_arraybuffer().ok()? {
+        return None;
+    }
+    Uint8Array::from_unknown(value).ok()
 }
 
 fn array(value: Unknown<'_>) -> Option<Object<'_>> {
@@ -302,7 +328,7 @@ fn suite(value: Unknown<'_>) -> Option<Suite> {
 }
 
 /// An integer from `min` to `max`, which is at most [`MAX_SAFE_INTEGER`].
-fn integer(value: Unknown<'_>, min: u64, max: u64) -> Option<u64> {
+pub(crate) fn integer(value: Unknown<'_>, min: u64, max: u64) -> Option<u64> {
     let n = number(value)?;
     // `as` is exact in this range and saturates outside it.
     let int = n as u64;
@@ -316,9 +342,12 @@ pub(crate) fn number(value: Unknown<'_>) -> Option<f64> {
 }
 
 /// A JavaScript string as UTF-8. `None` if it has a surrogate without its pair.
-fn text(value: Unknown<'_>) -> Option<String> {
+pub(crate) fn text(value: Unknown<'_>) -> Option<String> {
     String::from_utf16(&utf16(value)?).ok()
 }
+
+/// What messages call the type of [`byte_string`].
+pub(crate) const BYTE_STRING: &str = "a string of characters up to U+00FF";
 
 /// A string with one character per byte, as Node gives header values and the target. `None` if
 /// a character is over U+00FF: the Latin-1 function of Node-API would cut it to its low byte.

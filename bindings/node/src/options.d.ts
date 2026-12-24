@@ -83,3 +83,26 @@ export interface DeviceKeys {
   mldsa: Uint8Array
 }
 
+/**
+ * A received request, for `open`. Header values and `target` are strings with one character per
+ * byte, as Node gives them. Leave out a header that is absent.
+ */
+export interface EnvelopeRequest {
+  method: string
+  /** The request target as received, such as `req.url` before any router changed it. */
+  target: string
+  /** The `Content-Type` header value. */
+  contentType?: string | undefined
+  /** The `EnvelopeQ-Content-Type` header value. */
+  envelopeqContentType?: string | undefined
+  /** The body after transfer decoding. */
+  body: Uint8Array
+  /** Refuses an unsigned request to this route. `false` does not weaken `deviceSignatures`. */
+  requireSignature?: boolean | undefined
+}
+
+/** The result of `open`: the request, or why the server does not accept it. */
+export type OpenResult =
+  | { opened: Opened; refused?: undefined }
+  | { refused: Refusal; opened?: undefined }
+

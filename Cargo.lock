@@ -348,6 +348,7 @@ name = "envelopeq-node"
 version = "0.0.0"
 dependencies = [
  "envelopeq-core",
+ "getrandom",
  "napi",
  "napi-build",
  "napi-derive",

@@ -1,8 +1,10 @@
 // Checked by `tsc`, never run: the declarations under `strict`, as an application uses them.
 import {
+  type EnvelopeRequest,
   type EnvelopeResponse,
   EnvelopeServer,
   type EnvelopeServerOptions,
+  type OpenResult,
   type Refusal,
 } from "@envelopeq/node";
 
@@ -49,4 +51,16 @@ new EnvelopeServer({ service: "api.example", keys: [] });
 // @ts-expect-error: a guard has to answer.
 const silent: EnvelopeServerOptions = { ...options, replayGuard: { insert: () => {} } };
 
-export { silent };
+// @ts-expect-error: a request has a body.
+const bodiless: EnvelopeRequest = { method: "POST", target: "/" };
+
+/** A handler: the two fields of the result can be read before it is known which one is there. */
+export async function handle(request: EnvelopeRequest): Promise<EnvelopeResponse> {
+  const { opened, refused }: OpenResult = await server.open(request);
+  if (refused) return refused.response;
+  const id: Uint8Array | undefined = opened.deviceId;
+  const text: string = opened.body.toString("utf8");
+  return opened.seal(id ? 200 : 202, undefined, new TextEncoder().encode(text));
+}
+
+export { bodiless, silent };

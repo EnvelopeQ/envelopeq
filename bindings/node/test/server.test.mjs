@@ -1,35 +1,8 @@
 // The options and the head check of EnvelopeServer. A failure names the case, never a value.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { EnvelopeServer } from "@envelopeq/node";
-
-const vectors = JSON.parse(
-  readFileSync(new URL("../../../test-vectors/v1/request.json", import.meta.url), "utf8"),
-);
-const bytes = (hex) => new Uint8Array(Buffer.from(hex, "hex"));
-const REQUEST_TYPE = "application/envelopeq-request";
-/** Stands for a secret in a wrong option: no error message may contain it. */
-const CANARY = "canary-5f1d";
-
-const key = (changes = {}) => {
-  const [k] = vectors.server.keys;
-  return {
-    suite: "XWingSha256Aes256Gcm",
-    publicKey: bytes(k.public_key),
-    privateKey: bytes(k.private_key),
-    keyId: bytes(k.key_id),
-    acceptUntil: vectors.server.now,
-    ...changes,
-  };
-};
-const options = (changes = {}) => ({
-  service: vectors.service,
-  keys: [key()],
-  replayGuard: { insert: async () => "inserted" },
-  deviceKeys: async () => undefined,
-  ...changes,
-});
+import { bytes, CANARY, key, options, REQUEST_TYPE, vectors } from "./support.mjs";
 
 /** The constructor throws `type`, and its message has `name` and neither the canary nor a key. */
 function refuses(name, type, value) {
@@ -218,6 +191,15 @@ test("checkHead gives the unencrypted response of 2.6.1", () => {
   refused("E101", 415, `${REQUEST_TYPE}; charset=utf-8`, 1);
   refused("E101", 415, `${REQUEST_TYPE}\0`, 1);
   refused("E101", 415, "\u00e9", 1);
+});
+
+test("a disposed server only knows its size", () => {
+  const server = new EnvelopeServer(options());
+  server.dispose();
+  server.dispose();
+  assert.equal(server.maxEnvelopeSize, 1_048_576);
+  assert.throws(() => server.checkHead(REQUEST_TYPE), /disposed/);
+  assert.throws(() => server.open({}), /disposed/);
 });
 
 test("checkHead refuses arguments that are not a head", () => {
