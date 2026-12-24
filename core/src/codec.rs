@@ -18,6 +18,9 @@ pub const KEY_ID_LEN: usize = 16;
 /// Default and upper limit of the server's `max_envelope_size` (1.3.5 step 2).
 pub const MAX_ENVELOPE_SIZE: usize = 1_048_576;
 
+/// Length of `meta` of a signed request (3.2).
+pub(crate) const SIGNED_META_LEN: usize = 3414;
+
 const MAX_METHOD: usize = 32;
 const MAX_TARGET: usize = 8192;
 const MAX_CONTENT_TYPE: usize = 256;
@@ -298,7 +301,7 @@ impl Meta<'_> {
         if self.timestamp >= 1 << 63 {
             return Err(EnvelopeError::MalformedMeta);
         }
-        let mut out = Vec::with_capacity(3414);
+        let mut out = Vec::with_capacity(SIGNED_META_LEN);
         out.push(self.kind());
         out.extend_from_slice(&self.timestamp.to_be_bytes());
         out.extend_from_slice(self.request_id);
@@ -659,6 +662,7 @@ mod tests {
             (E::DeviceSignature, "E405"),
             (E::SignatureRequired, "E406"),
             (E::ReplayGuardUnavailable, "E407"),
+            (E::SigningFailed, "E408"),
         ];
         assert_eq!(want.len(), E::ALL.len());
         for (e, code) in want {

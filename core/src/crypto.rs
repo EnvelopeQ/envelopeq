@@ -1,10 +1,10 @@
-//! HPKE seal and open of a request (spec 1.3.4, 1.3.5 step 7), and seal and open of its
-//! response with a key derived from the request context (1.4.2 to 1.4.4). HPKE, HKDF and the
-//! AEAD are `hpke-rs` over the libcrux primitives (ADR 0007).
+//! HPKE seal and open of a request (spec 1.3.4, 1.3.5 step 7), also with a device signature
+//! (3.3.1), and seal and open of its response with a key derived from the request context (1.4.2
+//! to 1.4.4). HPKE, HKDF and the AEAD are `hpke-rs` over the libcrux primitives (ADR 0007).
 
 use core::fmt;
 
-use hpke_rs::{Hpke, HpkeError, HpkePublicKey, Mode};
+use hpke_rs::{Context, Hpke, HpkeError, HpkePublicKey, Mode};
 use hpke_rs_crypto::{
     HpkeCrypto,
     types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm, TwoStageKdfAlgorithm},
@@ -13,9 +13,12 @@ use hpke_rs_libcrux::HpkeLibcrux;
 use rand::{TryCryptoRng, TryRng};
 use zeroize::Zeroizing;
 
+use crate::codec::SIGNED_META_LEN;
+use crate::crypto_sig::device_tbs;
 use crate::{
-    BoundValues, EnvelopeError, HDR_LEN, KEY_ID_LEN, MAX_ENVELOPE_SIZE, RequestParts, Result,
-    Suite, encode_header, info, parse_response, response_aad,
+    BoundValues, Device, DeviceKey, EcdsaSigner, EnvelopeError, HDR_LEN, KEY_ID_LEN,
+    MAX_ENVELOPE_SIZE, ManifestKey, Meta, RequestParts, Result, Suite, encode_header,
+    fresh_request_id, info, parse_response, response_aad,
 };
 
 /// Exporter context of the response secret (1.4.2).
@@ -73,8 +76,80 @@ pub fn seal<R: TryCryptoRng + 'static>(
     max_envelope_size: usize,
     rng: R,
 ) -> Result<(Vec<u8>, RequestContext)> {
+    setup(pk_r, key_id, suite, plaintext.len(), max_envelope_size, rng)?.seal(bound, plaintext)
+}
+
+/// Seals a signed request (3.3.1) to the server key `key`: signs `body` and its `meta` with
+/// both device keys, then seals them like [`seal`]. `timestamp` is the client time with its
+/// offset (3.6.2), and `ecdsa` signs with the ECDSA key that `device` was created with.
+///
+/// Errors: those of [`seal`], where `max_envelope_size` counts the 3414 bytes of `meta` too;
+/// E408 if a signature fails, and then there is no fallback to an unsigned request; E401 if
+/// `timestamp` is not below 2^63. The keystore is asked only after the checks of [`seal`] have
+/// passed. `rng` supplies the `request_id` and the randomness of ML-DSA, then that of [`seal`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the inputs of 3.3.1, one over the limit"
+)]
+pub fn seal_signed<R: TryCryptoRng + 'static>(
+    key: &ManifestKey,
+    bound: &BoundValues<'_>,
+    device: &DeviceKey,
+    ecdsa: &dyn EcdsaSigner,
+    timestamp: u64,
+    body: &[u8],
+    max_envelope_size: usize,
+    mut rng: R,
+) -> Result<(Vec<u8>, RequestContext)> {
+    let request_id = fresh_request_id(&mut rng)?;
+    let mut mldsa_randomness = [0; 32];
+    rng.try_fill_bytes(&mut mldsa_randomness)
+        .map_err(|_| EnvelopeError::RandomnessFailed)?;
+    let len = SIGNED_META_LEN + body.len();
+    let sender = setup(
+        &key.public_key,
+        &key.key_id,
+        key.suite,
+        len,
+        max_envelope_size,
+        rng,
+    )?;
+    let (hdr, enc, id) = (&sender.hdr, &sender.enc, device.id());
+    let tbs = device_tbs(hdr, enc, bound, timestamp, &request_id, id, body);
+    let sig_ecdsa = ecdsa.sign(&tbs).ok_or(EnvelopeError::SigningFailed)?;
+    let sig_mldsa = device.sign_mldsa(&tbs, mldsa_randomness)?;
+    let meta = Meta {
+        timestamp,
+        request_id: &request_id,
+        device: Some(Device {
+            device_id: id,
+            sig_ecdsa: &sig_ecdsa,
+            sig_mldsa: sig_mldsa.as_ref(),
+        }),
+    };
+    let plaintext = Zeroizing::new([meta.encode()?.as_slice(), body].concat());
+    sender.seal(bound, &plaintext)
+}
+
+/// A request between `SetupBaseS` and `Seal` (1.3.4), where the client signs (3.3).
+struct Sender<R: TryCryptoRng + 'static> {
+    suite: Suite,
+    hdr: [u8; HDR_LEN],
+    enc: Vec<u8>,
+    ctx: Context<HpkeLibcrux<R>>,
+}
+
+/// The checks of [`seal`] for a plaintext of `len` bytes, then `SetupBaseS`.
+fn setup<R: TryCryptoRng + 'static>(
+    pk_r: &[u8],
+    key_id: &[u8; KEY_ID_LEN],
+    suite: Suite,
+    len: usize,
+    max_envelope_size: usize,
+    rng: R,
+) -> Result<Sender<R>> {
     let (kem, kdf, aead, npk) = algorithms(suite);
-    let size = HDR_LEN + suite.nenc() + plaintext.len() + suite.nt();
+    let size = HDR_LEN + suite.nenc() + len + suite.nt();
     if size > max_envelope_size.min(MAX_ENVELOPE_SIZE) {
         return Err(EnvelopeError::TooLarge);
     }
@@ -83,7 +158,7 @@ pub fn seal<R: TryCryptoRng + 'static>(
     }
     let hdr = encode_header(key_id, suite);
     let mut hpke = Hpke::<HpkeLibcrux<R>>::new_with_rng(Mode::Base, kem, kdf, aead, rng);
-    let (enc, mut ctx) = hpke
+    let (enc, ctx) = hpke
         .setup_sender(
             &HpkePublicKey::new(pk_r.to_vec()),
             &info(&hdr),
@@ -95,20 +170,38 @@ pub fn seal<R: TryCryptoRng + 'static>(
             HpkeError::InsufficientRandomness => EnvelopeError::RandomnessFailed,
             _ => EnvelopeError::InvalidPublicKey,
         })?;
-    // Seal and export cannot fail on a fresh context of a fixed suite; E203 is the seal code.
-    let ct = ctx
-        .seal(&bound.aad(), plaintext)
-        .map_err(|_| EnvelopeError::InvalidPublicKey)?;
-    let secret = ctx
-        .export(RESPONSE_LABEL, suite.l())
-        .map_err(|_| EnvelopeError::InvalidPublicKey)?;
-    let envelope = [hdr.as_slice(), &enc, &ct].concat();
-    let context = RequestContext {
+    Ok(Sender {
         suite,
+        hdr,
         enc,
-        secret: Zeroizing::new(secret),
-    };
-    Ok((envelope, context))
+        ctx,
+    })
+}
+
+impl<R: TryCryptoRng + 'static> Sender<R> {
+    /// `Seal` and the export for the response.
+    fn seal(
+        mut self,
+        bound: &BoundValues<'_>,
+        plaintext: &[u8],
+    ) -> Result<(Vec<u8>, RequestContext)> {
+        // Neither can fail on a fresh context of a fixed suite; E203 is the seal code.
+        let ct = self
+            .ctx
+            .seal(&bound.aad(), plaintext)
+            .map_err(|_| EnvelopeError::InvalidPublicKey)?;
+        let secret = self
+            .ctx
+            .export(RESPONSE_LABEL, self.suite.l())
+            .map_err(|_| EnvelopeError::InvalidPublicKey)?;
+        let envelope = [self.hdr.as_slice(), &self.enc, &ct].concat();
+        let context = RequestContext {
+            suite: self.suite,
+            enc: self.enc,
+            secret: Zeroizing::new(secret),
+        };
+        Ok((envelope, context))
+    }
 }
 
 /// Opens a parsed request (1.3.5 step 7) with the server private key `sk_r` and returns the

@@ -1,14 +1,15 @@
 //! Hybrid signatures: ECDSA P-256 with SHA-256 and ML-DSA-65, both from libcrux. The keys of
-//! a manifest signer (spec 2.2) and of a device (3.1), the bytes a device signs (3.3), and the
-//! check of a signature pair (2.3.2).
+//! a manifest signer (spec 2.2) and of a device (3.1), the bytes a device signs (3.3), its
+//! ML-DSA signature, and the check of a signature pair (2.3.2).
 
 use core::fmt;
 
 use libcrux_ecdsa::{DigestAlgorithm, p256};
 use libcrux_ml_dsa::ml_dsa_65::{self, MLDSA65Signature, MLDSA65VerificationKey};
+use zeroize::{Zeroize, Zeroizing};
 
-use crate::ConfigError;
 use crate::codec::{BoundValues, HDR_LEN};
+use crate::{ConfigError, EnvelopeError};
 
 /// Length of `sig_ecdsa || sig_mldsa` (2.1).
 pub(crate) const SIG_LEN: usize = 64 + 3309;
@@ -87,6 +88,70 @@ impl fmt::Debug for Signer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Signer")
             .field("id", self.id())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The device key of a client (3.1): the `device_id` of the pair and the ML-DSA-65 private key.
+/// The ECDSA private key stays in the keystore, behind [`EcdsaSigner`](crate::EcdsaSigner).
+///
+/// The ML-DSA key is kept as its 32-byte seed, which is overwritten on drop (1.7 rule 1).
+///
+/// ```
+/// use envelopeq_core::{ConfigError, DeviceKey};
+///
+/// assert_eq!(DeviceKey::new(&[0x04; 65], [0; 32].into()).unwrap_err(), ConfigError);
+/// ```
+pub struct DeviceKey {
+    id: [u8; 16],
+    mldsa_seed: Zeroizing<[u8; 32]>,
+}
+
+impl DeviceKey {
+    /// Computes the `device_id`. `ecdsa_public_key` is an uncompressed SEC1 point
+    /// (`0x04 || x || y`, 65 bytes); any other encoding, or a point that is not on the curve, is
+    /// a [`ConfigError`]. `mldsa_seed` is the FIPS 204 key generation seed.
+    ///
+    /// It cannot check that the keystore signs with the same ECDSA key: with another one the
+    /// server answers every request with E405.
+    pub fn new(
+        ecdsa_public_key: &[u8],
+        mldsa_seed: Zeroizing<[u8; 32]>,
+    ) -> Result<Self, ConfigError> {
+        let mut pair = ml_dsa_65::generate_key_pair(*mldsa_seed);
+        pair.signing_key.as_mut_slice().zeroize();
+        let mldsa = pair.verification_key.as_slice();
+        let key = HybridKey::new(DEVICE_LABEL, ecdsa_public_key, mldsa)?;
+        Ok(Self {
+            id: *key.id(),
+            mldsa_seed,
+        })
+    }
+
+    /// The `device_id` of 3.1.
+    pub fn id(&self) -> &[u8; 16] {
+        &self.id
+    }
+
+    /// `sig_mldsa` of 3.3 over `tbs`, with 32 fresh random bytes. E408 if libcrux fails. The
+    /// expanded key exists only here; libcrux does not overwrite it itself.
+    pub(crate) fn sign_mldsa(
+        &self,
+        tbs: &[u8],
+        randomness: [u8; 32],
+    ) -> Result<MLDSA65Signature, EnvelopeError> {
+        let mut pair = ml_dsa_65::generate_key_pair(*self.mldsa_seed);
+        let signature = ml_dsa_65::sign(&pair.signing_key, tbs, DEVICE_SIG_LABEL, randomness);
+        pair.signing_key.as_mut_slice().zeroize();
+        signature.map_err(|_| EnvelopeError::SigningFailed)
+    }
+}
+
+/// Prints only the ID.
+impl fmt::Debug for DeviceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceKey")
+            .field("id", &self.id)
             .finish_non_exhaustive()
     }
 }
@@ -250,6 +315,28 @@ mod tests {
         let device = HybridKey::new(DEVICE_LABEL, &ecdsa, &mldsa).unwrap();
         assert_eq!(device.id().as_slice(), field(d, "device_id"));
         assert_ne!(device.id(), Signer::new(&ecdsa, &mldsa).unwrap().id());
+    }
+
+    #[test]
+    fn device_key_has_the_id_of_the_vectors_and_debug_prints_no_seed() {
+        let file: Value =
+            serde_json::from_str(include_str!("../../test-vectors/v1/request.json")).unwrap();
+        let seed = |d: &Value| Zeroizing::new(field(d, "mldsa_seed").try_into().unwrap());
+        let devices = file["device_keys"].as_array().unwrap();
+        assert!(!devices.is_empty());
+        for (i, d) in devices.iter().enumerate() {
+            let key = DeviceKey::new(&field(d, "ecdsa_public_key"), seed(d)).unwrap();
+            assert!(key.id().as_slice() == field(d, "device_id"), "device {i}");
+            assert_eq!(
+                format!("{key:?}"),
+                format!("DeviceKey {{ id: {:?}, .. }}", key.id())
+            );
+        }
+        let mut off_curve = field(&devices[0], "ecdsa_public_key");
+        off_curve[64] ^= 1;
+        for bad in [&off_curve[..], &off_curve[..64], &[]] {
+            assert!(DeviceKey::new(bad, seed(&devices[0])).err() == Some(ConfigError));
+        }
     }
 
     #[test]

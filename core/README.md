@@ -5,9 +5,10 @@ policy, device signatures.
 
 - Pure functions over bytes. Time, randomness, server keys and the replay cache come in
   through the caller: server private keys are bytes passed to `open`, `now` is read from a
-  `Clock`, the replay cache is a `ReplayGuard`, device keys come from a `DeviceKeyProvider`, and
-  randomness is `TryCryptoRng` of `rand` 0.10. The core re-exports that trait, so `rand` is
-  part of its public API and a major `rand` update is a `feat!:`.
+  `Clock`, the replay cache is a `ReplayGuard`, device keys come from a `DeviceKeyProvider`, the
+  device's keystore is an `EcdsaSigner`, and randomness is `TryCryptoRng` of `rand` 0.10. The
+  core re-exports that trait, so `rand` is part of its public API and a major `rand` update is
+  a `feat!:`.
 - No network, file system, clock or RNG access directly. No `unsafe`. Never logs secrets.
 - Cryptographic primitives come only from libcrux; the core only wires them per the spec.
 
@@ -18,13 +19,15 @@ policy, device signatures.
   return the format codes (E102 to E107, E401).
 - `crypto`: HPKE seal and open of a request (`spec/01-envelope.md` 1.3.4, 1.3.5 step 7) with
   `hpke-rs` over libcrux (ADR 0007), and the secret exported for the response (1.4.2).
-  Every open failure is E201 and takes the same steps (2.5). Seal and open of the response
+  Every open failure is E201 and takes the same steps (2.5). `seal_signed` signs between the HPKE
+  setup and the seal (`spec/03-device-replay-clock.md` 3.3.1, E408). Seal and open of the response
   (1.4.2 to 1.4.4) with HKDF and AES-256-GCM through the same crate: the client checks run
   in the order of 1.4.4 (E313, E108, E110, E109, E107, E106) and every open failure is E202.
 - `crypto_sig`: the keys of a manifest signer with their `signer_id`
   (`spec/02-manifest-policy.md` 2.2) and of a device with their `device_id`
-  (`spec/03-device-replay-clock.md` 3.1), the bytes a device signs (3.3), and the check of an
-  ECDSA P-256 and ML-DSA-65 signature pair (2.3.2). A bad signer key is a `ConfigError`.
+  (`spec/03-device-replay-clock.md` 3.1), the bytes a device signs (3.3), the check of an
+  ECDSA P-256 and ML-DSA-65 signature pair (2.3.2), and the client's `DeviceKey` with its ML-DSA
+  signature. A bad signer or device key is a `ConfigError`.
 - `manifest`: `verify_manifest` runs the client checks of `spec/02-manifest-policy.md` 2.3.3 in
   order (E301 to E307, E309) against the stored `ManifestState`, and returns the state to store.
   The caller fetches the manifest, first deletes the old state when `is_signer_configured` is
@@ -35,7 +38,8 @@ policy, device signatures.
   `ServerKeys::new` check the configuration (`ConfigError`), and `check_request` runs steps 1 to
   6 of `spec/01-envelope.md` 1.3.5 before the open (E101 to E106, E310 to E312).
 - `interfaces`: the `Clock`, `ReplayGuard` and `DeviceKeyProvider` traits of
-  `spec/03-device-replay-clock.md` 3.7, with the contract an implementation keeps.
+  `spec/03-device-replay-clock.md` 3.7, with the contract an implementation keeps, and
+  `EcdsaSigner`, the callback to the keystore of the device (3.1).
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required
   (E401, E402, E406), the device and its signatures (E404, E405), then the replay cache (E403,
   E407). Each step takes the result of the one before. Not public until the server context

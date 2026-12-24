@@ -1,5 +1,5 @@
 //! The interfaces of spec 3.7 through which the core reaches time, the replay cache and
-//! device keys.
+//! device keys, and the one to the device's keystore (3.1).
 
 use core::fmt;
 
@@ -113,6 +113,27 @@ impl fmt::Debug for DeviceKeys {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DeviceKeys").finish_non_exhaustive()
     }
+}
+
+/// Signs with the ECDSA key of the device, usually in a hardware keystore (3.1). The private
+/// key never enters the core.
+///
+/// ```
+/// use envelopeq_core::EcdsaSigner;
+///
+/// struct Locked;
+/// impl EcdsaSigner for Locked {
+///     fn sign(&self, _tbs: &[u8]) -> Option<[u8; 64]> {
+///         None
+///     }
+/// }
+/// assert!(Locked.sign(b"tbs").is_none());
+/// ```
+pub trait EcdsaSigner: Send + Sync {
+    /// The ECDSA P-256 signature with SHA-256 over `tbs`, as `r || s` (3.3). The signer hashes
+    /// `tbs` itself, and converts a DER signature. `None` if the key cannot be used: a keystore
+    /// error, a missing key or a refused user authentication (E408).
+    fn sign(&self, tbs: &[u8]) -> Option<[u8; 64]>;
 }
 
 #[cfg(test)]
