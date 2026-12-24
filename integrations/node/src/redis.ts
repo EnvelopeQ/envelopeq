@@ -53,7 +53,8 @@ return 1
  * A replay cache in Redis 6.2 or newer that keeps the `ReplayGuard` contract of spec 3.7.2.
  *
  * All server instances of a service must use the same Redis, and the client must be created with
- * `disableOfflineQueue: true`. The README says why and lists what else the operator has to ensure.
+ * `disableOfflineQueue: true` and a `commandsQueueMaxLength`. The README says why and lists what
+ * else the operator has to ensure.
  *
  * @example
  * const guard = await RedisReplayGuard.create(client, { quotas: { unsigned: 50_000 } });

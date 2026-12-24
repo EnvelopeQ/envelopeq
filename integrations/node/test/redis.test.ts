@@ -85,6 +85,8 @@ test("an entry is kept through the second it expires in, then frees its place", 
   await secondStart();
   assert.equal(await client.exists(entryKey(service, short)), 0);
   assert.equal(await guard.insert(service, "unsigned", id(), now + 600), "inserted");
+  // The expired member is gone, not only left out of the count.
+  assert.equal(await client.zCard(partitionKey(service, "unsigned")), 2);
   assert.equal(await guard.insert(service, "unsigned", id(), now + 600), "unavailable");
 });
 
@@ -128,7 +130,8 @@ test("a Redis that is out of memory is unavailable and writes nothing", async ()
 
 test("the default device quota is 1000, and the prefix starts every key", async () => {
   const prefix = `test-${b64(id())}`;
-  const guard = await guardWith({ prefix });
+  // A long timeout, so a slow machine cannot change the counts.
+  const guard = await guardWith({ prefix, timeoutMs: 30_000 });
   const [service, device] = [id(), id()];
   const expiresAt = (await storeTime()) + 600;
   const answers = await Promise.all(

@@ -13,7 +13,7 @@ package is not published to npm; `private: true` stays until the release pipelin
 import { RedisReplayGuard } from "@envelopeq/server/redis";
 import { createClient } from "redis";
 
-const client = createClient({ url, disableOfflineQueue: true });
+const client = createClient({ url, disableOfflineQueue: true, commandsQueueMaxLength: 1000 });
 client.on("error", onRedisError);
 await client.connect();
 const guard = await RedisReplayGuard.create(client, { quotas: { unsigned: 50_000 } });
@@ -27,8 +27,12 @@ const guard = await RedisReplayGuard.create(client, { quotas: { unsigned: 50_000
 - `create` refuses a Redis whose `maxmemory_policy` is not `noeviction`, because any other policy
   can drop entries that have not expired. If your Redis hides the policy, check it yourself and
   set `assumeNoEviction`.
-- Create the client with `disableOfflineQueue: true`. Otherwise node-redis keeps the commands of an
-  outage and runs them after it, so requests that were already refused use up the quotas.
+- Create the client with both `disableOfflineQueue: true` and `commandsQueueMaxLength`. `timeoutMs`
+  ends the wait, not the command: node-redis keeps it, and Redis can still run it later, so requests
+  that were already refused use up memory and the quotas. The first option refuses commands while
+  the client is disconnected. The second limits how many can wait while the connection is open but
+  Redis does not answer; the default is no limit. Your peak number of requests in `timeoutMs` is
+  enough, plus whatever else uses the client.
 
 The code cannot check these, so you have to:
 
