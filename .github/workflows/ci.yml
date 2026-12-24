@@ -163,10 +163,13 @@ jobs:
       - name: smoke test on an emulator
         working-directory: bindings/kotlin
         run: |
+          results=envelopeq/build/outputs/androidTest-results/managedDevice/debug/api35
+          # Gradle names the report but not the reason, and nothing is uploaded: print the result.
           ./gradlew --no-daemon :envelopeq:api35DebugAndroidTest \
-            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
-          # A run without tests must not be green.
-          grep -E '<testsuites tests="[1-9]' envelopeq/build/outputs/androidTest-results/managedDevice/debug/api35/TEST-*.xml
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect ||
+            { cat "$results"/TEST-*.xml; exit 1; }
+          # A run without tests, or with a skipped one, must not be green.
+          grep -E '<testsuites tests="[1-9].* skipped="0"' "$results"/TEST-*.xml
 
   node:
     needs: changes
