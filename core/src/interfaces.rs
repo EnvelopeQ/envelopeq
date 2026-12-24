@@ -1,4 +1,5 @@
-//! The interfaces of spec 3.7 through which the core reaches time and the replay cache.
+//! The interfaces of spec 3.7 through which the core reaches time, the replay cache and
+//! device keys.
 
 use core::fmt;
 
@@ -75,16 +76,60 @@ pub enum Insert {
     Unavailable,
 }
 
+/// Finds the public keys of a registered device (3.7.3). Registering and revoking devices is up
+/// to the application (3.1).
+///
+/// The core checks every key it gets. Keys that are not valid, or that belong to another
+/// `device_id`, are treated as `None`.
+///
+/// ```
+/// use envelopeq_core::{DeviceKeyProvider, DeviceKeys};
+///
+/// struct NoDevices;
+/// impl DeviceKeyProvider for NoDevices {
+///     fn keys(&self, _service: &[u8], _device_id: &[u8; 16]) -> Option<DeviceKeys> {
+///         None
+///     }
+/// }
+/// assert!(NoDevices.keys(b"api.example", &[0; 16]).is_none());
+/// ```
+pub trait DeviceKeyProvider: Send + Sync {
+    /// The keys of `device_id` for `service`, or `None` for a device that is unknown or revoked
+    /// (E404). A provider that cannot reach its store also returns `None`, so the request fails.
+    fn keys(&self, service: &[u8], device_id: &[u8; 16]) -> Option<DeviceKeys>;
+}
+
+/// The public keys of a device (3.1), as a [`DeviceKeyProvider`] stores them. `Debug` prints
+/// nothing of them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceKeys {
+    /// ECDSA P-256 public key: an uncompressed SEC1 point (`0x04 || x || y`, 65 bytes).
+    pub ecdsa: Vec<u8>,
+    /// ML-DSA-65 public key (FIPS 204, 1952 bytes).
+    pub mldsa: Vec<u8>,
+}
+
+impl fmt::Debug for DeviceKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceKeys").finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn partition_debug_prints_no_device_id() {
+    fn debug_prints_no_device_id_or_key() {
         assert_eq!(
             format!("{:?}", Partition::Device(&[0xa5; 16])),
             "Device(..)"
         );
         assert_eq!(format!("{:?}", Partition::Unsigned), "Unsigned");
+        let keys = DeviceKeys {
+            ecdsa: vec![0xa5; 65],
+            mldsa: vec![0xa5; 1952],
+        };
+        assert_eq!(format!("{keys:?}"), "DeviceKeys { .. }");
     }
 }

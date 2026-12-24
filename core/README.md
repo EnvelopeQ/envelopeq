@@ -5,7 +5,7 @@ policy, device signatures.
 
 - Pure functions over bytes. Time, randomness, server keys and the replay cache come in
   through the caller: server private keys are bytes passed to `open`, `now` is read from a
-  `Clock`, the replay cache is a `ReplayGuard`, and
+  `Clock`, the replay cache is a `ReplayGuard`, device keys come from a `DeviceKeyProvider`, and
   randomness is `TryCryptoRng` of `rand` 0.10. The core re-exports that trait, so `rand` is
   part of its public API and a major `rand` update is a `feat!:`.
 - No network, file system, clock or RNG access directly. No `unsafe`. Never logs secrets.
@@ -22,8 +22,9 @@ policy, device signatures.
   (1.4.2 to 1.4.4) with HKDF and AES-256-GCM through the same crate: the client checks run
   in the order of 1.4.4 (E313, E108, E110, E109, E107, E106) and every open failure is E202.
 - `crypto_sig`: the keys of a manifest signer with their `signer_id`
-  (`spec/02-manifest-policy.md` 2.2), and the check of an ECDSA P-256 and ML-DSA-65 signature
-  pair (2.3.2). A bad signer key is a `ConfigError`.
+  (`spec/02-manifest-policy.md` 2.2) and of a device with their `device_id`
+  (`spec/03-device-replay-clock.md` 3.1), the bytes a device signs (3.3), and the check of an
+  ECDSA P-256 and ML-DSA-65 signature pair (2.3.2). A bad signer key is a `ConfigError`.
 - `manifest`: `verify_manifest` runs the client checks of `spec/02-manifest-policy.md` 2.3.3 in
   order (E301 to E307, E309) against the stored `ManifestState`, and returns the state to store.
   The caller fetches the manifest, first deletes the old state when `is_signer_configured` is
@@ -33,11 +34,12 @@ policy, device signatures.
 - `policy`: the server side of `spec/02-manifest-policy.md` 2.3.5 and 2.4: `Policy::server` and
   `ServerKeys::new` check the configuration (`ConfigError`), and `check_request` runs steps 1 to
   6 of `spec/01-envelope.md` 1.3.5 before the open (E101 to E106, E310 to E312).
-- `interfaces`: the `Clock` and `ReplayGuard` traits of `spec/03-device-replay-clock.md` 3.7,
-  with the contract an implementation keeps.
+- `interfaces`: the `Clock`, `ReplayGuard` and `DeviceKeyProvider` traits of
+  `spec/03-device-replay-clock.md` 3.7, with the contract an implementation keeps.
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required
-  (E401, E402, E406), then the replay cache (E403, E407). Not public until the server context
-  runs them in order (#23); the device signature (step 4) is #18.
+  (E401, E402, E406), the device and its signatures (E404, E405), then the replay cache (E403,
+  E407). Each step takes the result of the one before. Not public until the server context
+  runs them (#23).
 - `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
   short fixed text that never contains input bytes. `problem()` gives the status and
   plaintext of the encrypted error response (3.8). `ConfigError`, without a code, is for a

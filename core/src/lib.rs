@@ -3,9 +3,10 @@
 //! The format is defined in `spec/`. So far the core has the envelope codec ([`parse_request`],
 //! [`BoundValues`], [`parse_response`], [`parse_meta`]), HPKE seal and open of a request
 //! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
-//! [`open_response`], [`Response`]), the interfaces for time and the replay cache ([`Clock`],
-//! [`ReplayGuard`]), the keys of a manifest signer ([`Signer`]), verification of the key
-//! manifest ([`verify_manifest`]) with key choice and the effective policy ([`Manifest`]), the
+//! [`open_response`], [`Response`]), the interfaces for time, the replay cache and device keys
+//! ([`Clock`], [`ReplayGuard`], [`DeviceKeyProvider`]), the keys of a manifest signer
+//! ([`Signer`]), verification of the key manifest ([`verify_manifest`]) with key choice and the
+//! effective policy ([`Manifest`]), the
 //! server's policy, keys and checks before the open ([`Policy::server`], [`ServerKeys`],
 //! [`check_request`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
 //! cryptography comes in later modules.
@@ -38,7 +39,7 @@ pub use codec::{
 pub use crypto::{RequestContext, Response, open, open_response, seal, seal_response};
 pub use crypto_sig::Signer;
 pub use error::{ConfigError, EnvelopeError, Result};
-pub use interfaces::{Clock, Insert, Partition, ReplayGuard};
+pub use interfaces::{Clock, DeviceKeyProvider, DeviceKeys, Insert, Partition, ReplayGuard};
 pub use manifest::{MAX_MANIFEST, Manifest, ManifestKey, ManifestState, Policy, verify_manifest};
 pub use policy::{Request, ServerKey, ServerKeys, check_request};
 pub use rand::{TryCryptoRng, TryRng};
@@ -47,5 +48,5 @@ pub use rand::{TryCryptoRng, TryRng};
 /// away when `ServerContext` (T3.1, #23) is built on them.
 #[doc(hidden)]
 pub mod __vector_tests {
-    pub use crate::checks::{DeviceSignatures, check_meta, record_request};
+    pub use crate::checks::{DeviceSignatures, check_device, check_meta, record_request};
 }

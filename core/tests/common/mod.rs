@@ -1,11 +1,12 @@
 //! Helpers of the vector tests in `tests/`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use envelopeq_core::__vector_tests::DeviceSignatures;
 use envelopeq_core::{
-    EnvelopeError, Insert, Partition, Policy, ReplayGuard, Request, ServerKey, ServerKeys, Suite,
+    DeviceKeyProvider, DeviceKeys, EnvelopeError, Insert, Partition, Policy, ReplayGuard, Request,
+    ServerKey, ServerKeys, Suite,
 };
 use rand::{TryCryptoRng, TryRng};
 use serde_json::Value;
@@ -98,6 +99,34 @@ impl TestGuard {
                 _ => panic!("{}: unknown replay_guard", vector["id"]),
             },
         }
+    }
+}
+
+/// The provider of `server.devices` in `request.json` (5.3), by service and `device_id`.
+pub struct TestDevices(HashMap<(Vec<u8>, Vec<u8>), DeviceKeys>);
+
+impl DeviceKeyProvider for TestDevices {
+    fn keys(&self, service: &[u8], device_id: &[u8; 16]) -> Option<DeviceKeys> {
+        self.0.get(&(service.to_vec(), device_id.to_vec())).cloned()
+    }
+}
+
+impl TestDevices {
+    /// The entries as the file gives them; some are wrong on purpose.
+    pub fn new(file: &Value) -> Self {
+        let service = file["service"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no service"));
+        let devices = file["server"]["devices"].as_array();
+        let devices = devices.unwrap_or_else(|| panic!("no devices")).iter();
+        let entry = |d: &Value| {
+            let keys = DeviceKeys {
+                ecdsa: hex(&d["ecdsa_public_key"]),
+                mldsa: hex(&d["mldsa_public_key"]),
+            };
+            ((service.as_bytes().to_vec(), hex(&d["device_id"])), keys)
+        };
+        Self(devices.map(entry).collect())
     }
 }
 
