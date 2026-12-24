@@ -47,16 +47,16 @@ check "docs only" "" --base "$map_commit"
 reset
 
 touch_file core/src/lib.rs
-check "core file" $'rust\nnode' --base "$map_commit"
-check "core file json" '["rust","node"]' --base "$map_commit" --json
+check "core file" $'rust\nkotlin\nnode' --base "$map_commit"
+check "core file json" '["rust","kotlin","node"]' --base "$map_commit" --json
 reset
 
 touch_file .cargo/config.toml
-check "cargo config" "rust" --base "$map_commit"
+check "cargo config" $'rust\nkotlin' --base "$map_commit"
 reset
 
 touch_file "core/src/ž.rs"
-check "non-ASCII path" $'rust\nnode' --base "$map_commit"
+check "non-ASCII path" $'rust\nkotlin\nnode' --base "$map_commit"
 reset
 
 touch_file core/src/foo.rs
@@ -65,7 +65,7 @@ g commit -q -m foo
 mkdir -p "$tmp/docs"
 g mv core/src/foo.rs docs/foo.rs
 g commit -q -m move
-check "rename out of core" $'rust\nnode' --base "$(g rev-parse HEAD~1)"
+check "rename out of core" $'rust\nkotlin\nnode' --base "$(g rev-parse HEAD~1)"
 reset
 
 touch_file testbed/smoke
@@ -84,8 +84,12 @@ touch_file bindings/node/src/lib.rs
 check "node binding" $'rust\nnode' --base "$map_commit"
 reset
 
+touch_file bindings/kotlin/envelopeq/build.gradle.kts
+check "kotlin binding" "kotlin" --base "$map_commit"
+reset
+
 touch_file ffi/src/lib.rs
-check "ffi file" "rust" --base "$map_commit"
+check "ffi file" $'rust\nkotlin' --base "$map_commit"
 reset
 
 touch_file bindings/README.md
@@ -101,15 +105,15 @@ check "examples index only" "" --base "$map_commit"
 reset
 
 touch_file .github/workflows/ci.yml
-check "workflow selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nnode' --base "$map_commit"
+check "workflow selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode' --base "$map_commit"
 reset
 
 touch_file scripts/x
-check "script selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nnode' --base "$map_commit"
+check "script selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode' --base "$map_commit"
 reset
 
-check "map change selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nnode' --base "$base"
-check "--all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nnode' --all
+check "map change selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode' --base "$base"
+check "--all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode' --all
 check "unknown job" "exit:2 affected: unknown job: nope" --run nope
 check "glob as job name" "exit:2 affected: unknown job: *" --run "*"
 check "bad option" "exit:2 affected: unknown option: --bogus" --bogus
