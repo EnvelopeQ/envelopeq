@@ -10,6 +10,10 @@ therefore fails; it cannot pass by leaving something out (5.7 of the spec).
 
 Needs Node 24+, `npm ci --prefix scripts`, and the toolchain of the language.
 
+`gocheck` in the language table is not a binding. It is a second implementation of the format
+in Go ([`tools/gocheck`](../tools/gocheck/README.md)) that shares no code with the core and
+checks the vectors themselves. The `go` name is for the Go binding.
+
 ## Checks
 
 One check is a group, a vector ID and a check name. A report has exactly one result for each,
