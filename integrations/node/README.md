@@ -33,6 +33,8 @@ const guard = await RedisReplayGuard.create(client, { quotas: { unsigned: 50_000
   the client is disconnected. The second limits how many can wait while the connection is open but
   Redis does not answer; the default is no limit. Your peak number of requests in `timeoutMs` is
   enough, plus whatever else uses the client.
+- With `createCluster`, set both options in `defaults`, not in `rootNodes`: the connections to the
+  discovered nodes take their options only from there. The limit is then per node.
 
 The code cannot check these, so you have to:
 
@@ -40,6 +42,9 @@ The code cannot check these, so you have to:
   number and `prefix`. Otherwise a replay sent to another instance is accepted.
 - **No eviction, everywhere and always.** `create` reads the policy once, from one node. Keep
   `noeviction` on every cluster node and on every replica that can take over.
+- **Moving cluster slots.** While the slot of a service moves to another node, Redis can answer
+  `TRYAGAIN`, which node-redis does not retry. New requests of that service can then be refused with
+  E407 until the move is done.
 - **Clocks.** The servers and Redis keep their clocks within 300 seconds of each other, for
   example with NTP.
 - **Lost writes.** Redis replicates asynchronously. A failover, or a restart without
