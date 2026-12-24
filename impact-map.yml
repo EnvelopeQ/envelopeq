@@ -192,7 +192,7 @@ features:
       - "cargo test --locked --workspace"
 
   - id: F14-gocheck
-    description: Independent Go implementation that checks the vectors, a test tool - request seal done, the rest pending (T2.8)
+    description: Independent Go implementation that checks the vectors, a test tool - seals done, open and manifest pending (T2.8)
     depends_on: [F11-vectors]
     paths:
       - "tools/gocheck/**"

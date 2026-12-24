@@ -66,11 +66,32 @@ type requestVector struct {
 	Expected expected `json:"expected"`
 }
 
-// pendingFile is a group without code yet: only what decides its rows in the report.
-type pendingFile struct {
+type responseFile struct {
+	Request struct {
+		ID     string   `json:"id"`
+		Enc    hexBytes `json:"enc"`
+		Secret hexBytes `json:"secret"`
+	} `json:"request"`
+	Vectors []responseVector `json:"vectors"`
+}
+
+type responseVector struct {
+	ID          string   `json:"id"`
+	Status      uint16   `json:"status"`
+	ContentType string   `json:"envelopeq_content_type"`
+	Body        hexBytes `json:"body"`
+	Seal        *struct {
+		ResponseNonce hexBytes `json:"response_nonce"`
+		Plaintext     hexBytes `json:"plaintext"`
+		AEADKey       hexBytes `json:"aead_key"`
+		AEADNonce     hexBytes `json:"aead_nonce"`
+		AAD           hexBytes `json:"aad"`
+	} `json:"seal"`
+}
+
+type manifestFile struct {
 	Vectors []struct {
-		ID   string    `json:"id"`
-		Seal *struct{} `json:"seal"`
+		ID string `json:"id"`
 	} `json:"vectors"`
 }
 
@@ -103,8 +124,8 @@ type result struct {
 // vectors by shape, never by ID, so a new vector is run without a change here.
 func TestConformance(t *testing.T) {
 	requests := load[requestFile](t, "request")
-	responses := load[pendingFile](t, "response")
-	manifests := load[pendingFile](t, "manifest")
+	responses := load[responseFile](t, "response")
+	manifests := load[manifestFile](t, "manifest")
 
 	var results []result
 	pending := func(group, id, check string) {
@@ -134,7 +155,7 @@ func TestConformance(t *testing.T) {
 	for _, v := range responses.Vectors {
 		pending("response", v.ID, "open")
 		if v.Seal != nil {
-			pending("response", v.ID, "seal")
+			sealed("response", v.ID, bytes.Equal(sealResponseVector(t, responses, v).body, v.Body))
 		}
 	}
 	for _, v := range manifests.Vectors {
@@ -181,6 +202,16 @@ func sealRequest(t *testing.T, f *requestFile, v requestVector) sealedRequest {
 		t.Fatalf("%s: HPKE seal failed", v.ID)
 	}
 	return sealedRequest{info, aad, concat(hdr, ctx.enc, ct), ctx}
+}
+
+// sealResponseVector seals the vector again from its response nonce and plaintext (5.4).
+func sealResponseVector(t *testing.T, f *responseFile, v responseVector) sealedResponse {
+	t.Helper()
+	r, err := sealResponse(f.Request.Secret, f.Request.Enc, v.Seal.ResponseNonce, v.Status, v.ContentType, v.Seal.Plaintext)
+	if err != nil {
+		t.Fatalf("%s: response seal failed", v.ID)
+	}
+	return r
 }
 
 // serverKey returns the private key of the server for crypto/hpke.
@@ -249,5 +280,61 @@ func TestEverySealedRequest(t *testing.T) {
 	}
 	if n != 26 {
 		t.Errorf("sealed %d requests, want 26", n)
+	}
+}
+
+// The response vectors give enc and secret as inputs. Both must come from the request they name.
+func TestResponseContext(t *testing.T) {
+	requests := load[requestFile](t, "request")
+	want := load[responseFile](t, "response").Request
+	for _, v := range requests.Vectors {
+		if v.ID != want.ID {
+			continue
+		}
+		s := sealRequest(t, requests, v)
+		if !bytes.Equal(s.ctx.enc, want.Enc) {
+			t.Error("wrong enc")
+		}
+		secret, err := s.ctx.export(responseLabel, responseNonceLen)
+		if err != nil || !bytes.Equal(secret, want.Secret) {
+			t.Error("wrong secret")
+		}
+		secret, err = recipient(t, requests, v.ID, want.Enc, s.info).Export(responseLabel, responseNonceLen)
+		if err != nil || !bytes.Equal(secret, want.Secret) {
+			t.Error("wrong secret from crypto/hpke")
+		}
+		return
+	}
+	t.Error("the request of the response vectors does not exist")
+}
+
+func TestEverySealedResponse(t *testing.T) {
+	f := load[responseFile](t, "response")
+	n := 0
+	for _, v := range f.Vectors {
+		if v.Seal == nil {
+			continue
+		}
+		n++
+		if len(v.Seal.ResponseNonce) != responseNonceLen {
+			t.Errorf("%s: wrong length of response_nonce", v.ID)
+		}
+		r := sealResponseVector(t, f, v)
+		for _, c := range []struct {
+			name      string
+			got, want []byte
+		}{
+			{"aead_key", r.aeadKey, v.Seal.AEADKey},
+			{"aead_nonce", r.aeadNonce, v.Seal.AEADNonce},
+			{"aad", r.aad, v.Seal.AAD},
+			{"body", r.body, v.Body},
+		} {
+			if !bytes.Equal(c.got, c.want) {
+				t.Errorf("%s: wrong %s", v.ID, c.name)
+			}
+		}
+	}
+	if n != 23 {
+		t.Errorf("sealed %d responses, want 23", n)
 	}
 }
