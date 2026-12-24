@@ -24,7 +24,7 @@ const (
 // senderContext is what SetupBaseS returns (RFC 9180, 5.1). It seals one message, so there is
 // no sequence number: the first nonce is baseNonce itself.
 type senderContext struct {
-	enc, key, baseNonce []byte
+	enc, key, baseNonce, exporterSecret []byte
 }
 
 // xwingEncapsulate is EncapsulateDerand of the X-Wing draft. The first 32 bytes of eseed are
@@ -81,8 +81,16 @@ func setupBaseS(pkR, eseed, info []byte) (*senderContext, error) {
 	if c.key, err = labeledExpand(secret, "key", schedule, 32); err != nil {
 		return nil, err
 	}
-	c.baseNonce, err = labeledExpand(secret, "base_nonce", schedule, 12)
+	if c.baseNonce, err = labeledExpand(secret, "base_nonce", schedule, 12); err != nil {
+		return nil, err
+	}
+	c.exporterSecret, err = labeledExpand(secret, "exp", schedule, 32)
 	return c, err
+}
+
+// export is Context.Export (RFC 9180, 5.3).
+func (c *senderContext) export(exporterContext string, length int) ([]byte, error) {
+	return labeledExpand(c.exporterSecret, "sec", []byte(exporterContext), length)
 }
 
 // labeledExtract and labeledExpand are those of RFC 9180, section 4.

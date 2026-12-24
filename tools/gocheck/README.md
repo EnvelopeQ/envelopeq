@@ -32,5 +32,5 @@ cache, so after a change in `test-vectors/` a plain `go test` can report an old 
 
 ## Status
 
-The request seal is done: every sealed request is equal byte for byte. The other checks are
-pending (#19).
+The seals are done: every sealed request and response is equal byte for byte. The open, the
+error responses and the manifest are pending (#19).

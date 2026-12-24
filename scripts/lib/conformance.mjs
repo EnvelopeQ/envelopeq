@@ -40,7 +40,6 @@ export const LANGUAGES = {
       { issue: 19, group: "request", check: "encrypted_error", count: 20 },
       { issue: 19, group: "request", check: "unencrypted_error", count: 17 },
       { issue: 19, group: "response", check: "open", count: 39 },
-      { issue: 19, group: "response", check: "seal", count: 23 },
       { issue: 19, group: "manifest", check: "verify", count: 38 },
     ],
   },
