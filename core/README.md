@@ -8,7 +8,7 @@ policy, device signatures.
   `Clock`, the replay cache is a `ReplayGuard`, device keys come from a `DeviceKeyProvider`, the
   device's keystore is an `EcdsaSigner`, and randomness is `TryCryptoRng` of `rand` 0.10. The
   core re-exports that trait, so `rand` is part of its public API and a major `rand` update is
-  a `feat!:`.
+  a `feat!:`. The same holds for `zeroize`, whose `Zeroizing` wraps keys and plaintext.
 - No network, file system, clock or RNG access directly. No `unsafe`. Never logs secrets.
 - Cryptographic primitives come only from libcrux; the core only wires them per the spec.
 

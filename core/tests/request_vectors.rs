@@ -297,6 +297,8 @@ fn a_request_that_cannot_be_signed_is_not_sealed() {
             "{want:?} {random}"
         );
     }
+    let late = client.seal(1 << 63, b"{}", max, RANDOM).err();
+    assert_eq!(late, Some(EnvelopeError::MalformedMeta));
     assert_eq!(client.keystore_calls(), 0);
     client.keystore.0 = None;
     let refused = client.seal(0, b"{}", max, RANDOM).err();

@@ -134,7 +134,8 @@ impl DeviceKey {
     }
 
     /// `sig_mldsa` of 3.3 over `tbs`, with 32 fresh random bytes. E408 if libcrux fails. The
-    /// expanded key exists only here; libcrux does not overwrite it itself.
+    /// expanded key is overwritten after use. libcrux may leave copies of it on the stack, which
+    /// its API gives no access to (1.7 rule 1).
     pub(crate) fn sign_mldsa(
         &self,
         tbs: &[u8],

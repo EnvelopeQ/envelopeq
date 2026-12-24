@@ -85,7 +85,7 @@ pub fn seal<R: TryCryptoRng + 'static>(
 ///
 /// Errors: those of [`seal`], where `max_envelope_size` counts the 3414 bytes of `meta` too;
 /// E408 if a signature fails, and then there is no fallback to an unsigned request; E401 if
-/// `timestamp` is not below 2^63. The keystore is asked only after the checks of [`seal`] have
+/// `timestamp` is not below 2^63. The keystore is asked only after every other check has
 /// passed. `rng` supplies the `request_id` and the randomness of ML-DSA, then that of [`seal`].
 #[expect(
     clippy::too_many_arguments,
@@ -101,6 +101,10 @@ pub fn seal_signed<R: TryCryptoRng + 'static>(
     max_envelope_size: usize,
     mut rng: R,
 ) -> Result<(Vec<u8>, RequestContext)> {
+    // `Meta::encode` checks it too, but only after the user may have unlocked the keystore.
+    if timestamp >= 1 << 63 {
+        return Err(EnvelopeError::MalformedMeta);
+    }
     let request_id = fresh_request_id(&mut rng)?;
     let mut mldsa_randomness = [0; 32];
     rng.try_fill_bytes(&mut mldsa_randomness)

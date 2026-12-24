@@ -133,6 +133,8 @@ pub trait EcdsaSigner: Send + Sync {
     /// The ECDSA P-256 signature with SHA-256 over `tbs`, as `r || s` (3.3). The signer hashes
     /// `tbs` itself, and converts a DER signature. `None` if the key cannot be used: a keystore
     /// error, a missing key or a refused user authentication (E408).
+    ///
+    /// Never log or store `tbs`: it has the target, the `device_id` and a hash of the body.
     fn sign(&self, tbs: &[u8]) -> Option<[u8; 64]>;
 }
 
