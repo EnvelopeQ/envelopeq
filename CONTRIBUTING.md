@@ -36,7 +36,8 @@ maintainers merge it.
 
 All packages have the same version. Do not edit a version or `CHANGELOG.md` by hand. A new
 package starts at the version in `.release-please-manifest.json` and is listed under
-`extra-files` in `release-please-config.json`; `scripts/test/versions.test.mjs` checks both.
+`extra-files` in `release-please-config.json`. `scripts/test/versions.test.mjs` checks both for
+Cargo and npm packages; a PR that adds another kind of package extends that test.
 
 ## Security issues
 

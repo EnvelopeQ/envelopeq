@@ -67,6 +67,7 @@ function problems(files, extraFiles, expected) {
 }
 
 test("every package is released with the same version", () => {
+  // shortcut: Cargo and npm only, extend when a package of another ecosystem gets a version (#38).
   const names = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"];
   const paths = execFileSync("git", ["ls-files", "-z", "--", ...names.map((n) => `:(glob)**/${n}`)], {
     cwd: root,
