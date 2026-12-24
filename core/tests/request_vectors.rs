@@ -403,6 +403,32 @@ fn a_route_can_only_make_the_service_stricter() {
     }
 }
 
+/// A clock that is a second later at each reading.
+struct Ticking(AtomicUsize);
+
+impl Clock for Ticking {
+    fn now(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed) as u64
+    }
+}
+
+#[test]
+fn open_reads_the_clock_once() {
+    let file: Value = serde_json::from_str(VECTORS).unwrap();
+    // At time 0 both fail the time check: E402, whose response has the time.
+    for id in ["request-ok", "request-ok-empty"] {
+        let v = vector(&file, id);
+        let body = hex(&v["body"]);
+        let clock = Arc::new(Ticking(AtomicUsize::new(0)));
+        let mut config = config(&file, v);
+        config.clock = clock.clone();
+        let context = ServerContext::new(config).unwrap();
+        let result = context.open(&request(v, &body), false, &mut Fixed(vec![7; 32]));
+        assert_eq!(result.unwrap_err().error, EnvelopeError::ClockSkew, "{id}");
+        assert_eq!(clock.0.load(Ordering::Relaxed), 1, "{id}");
+    }
+}
+
 #[test]
 fn a_required_service_without_devices_does_not_start() {
     let file: Value = serde_json::from_str(VECTORS).unwrap();
@@ -459,6 +485,7 @@ fn a_response_that_cannot_be_sent_becomes_a_sealed_500() {
         (200, &[b'a'; 256], true),
         (599, TYPE, true),
         (200, &[b'a'; 257], false),
+        (200, b"text/plain\r\nX-Injected: 1", false),
         (403, PROBLEM, false),
         (0, TYPE, false),
         (199, TYPE, false),

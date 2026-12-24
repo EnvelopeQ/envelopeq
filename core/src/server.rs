@@ -186,9 +186,9 @@ impl Opened {
     ///
     /// Three responses cannot be sent and are replaced by a sealed status 500 with an empty
     /// plaintext and no type: one with the type `application/envelopeq-problem+json` (3.8), one
-    /// with a type over 256 bytes, and one with a status that cannot carry a body (1.4.1): 204,
-    /// 205, 304 and everything outside 200 to 599. The result is then still `Ok`; compare
-    /// [`ServerResponse::status`] to notice it.
+    /// with a type over 256 bytes or with a control byte, and one with a status that cannot
+    /// carry a body (1.4.1): 204, 205, 304 and everything outside 200 to 599. The result is then
+    /// still `Ok`; compare [`ServerResponse::status`] to notice it.
     ///
     /// The only error is E204, if `rng` fails.
     pub fn seal<R: TryCryptoRng + ?Sized>(
@@ -201,6 +201,8 @@ impl Opened {
         // 205 is not in 1.4.1, but RFC 9110 15.3.6 allows no content in it.
         let sendable = content_type != PROBLEM_TYPE
             && content_type.len() <= MAX_CONTENT_TYPE
+            // It becomes a header value: CR LF would add headers to the response.
+            && !content_type.iter().any(u8::is_ascii_control)
             && (200..=599).contains(&status)
             && !matches!(status, 204 | 205 | 304);
         let (status, content_type, plaintext) = if sendable {
