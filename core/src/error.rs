@@ -116,11 +116,14 @@ pub enum EnvelopeError {
     /// E407: the `ReplayGuard` cannot answer.
     #[error("replay guard is unavailable")]
     ReplayGuardUnavailable,
+    /// E408: the device keys cannot be used, so the request is not sealed (3.3.1).
+    #[error("signing with the device keys failed")]
+    SigningFailed,
 }
 
 impl EnvelopeError {
     /// Every variant, in code order.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::WrongContentType,
         Self::TooLarge,
         Self::TooShort,
@@ -155,6 +158,7 @@ impl EnvelopeError {
         Self::DeviceSignature,
         Self::SignatureRequired,
         Self::ReplayGuardUnavailable,
+        Self::SigningFailed,
     ];
 
     /// The stable code of the spec, for example `"E103"`.
@@ -194,6 +198,7 @@ impl EnvelopeError {
             Self::DeviceSignature => "E405",
             Self::SignatureRequired => "E406",
             Self::ReplayGuardUnavailable => "E407",
+            Self::SigningFailed => "E408",
         }
     }
 
@@ -283,8 +288,10 @@ mod tests {
         ] {
             assert_eq!(e.problem(now), Some((status, want.as_bytes().to_vec())));
         }
+        // E401 to E407. E408 is a client error and never goes on the wire.
         for e in E::ALL {
-            assert_eq!(e.problem(5).is_some(), e.code().starts_with("E4"), "{e:?}");
+            let has_response = ("E401"..="E407").contains(&e.code());
+            assert_eq!(e.problem(5).is_some(), has_response, "{e:?}");
         }
     }
 }

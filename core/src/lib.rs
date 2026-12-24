@@ -2,7 +2,8 @@
 //!
 //! The format is defined in `spec/`. So far the core has the envelope codec ([`parse_request`],
 //! [`BoundValues`], [`parse_response`], [`parse_meta`]), HPKE seal and open of a request
-//! ([`seal`], [`open`], [`RequestContext`]), seal and open of its response ([`seal_response`],
+//! ([`seal`], [`open`], [`RequestContext`]), seal of a signed request ([`seal_signed`],
+//! [`DeviceKey`], [`EcdsaSigner`]), seal and open of its response ([`seal_response`],
 //! [`open_response`], [`Response`]), the interfaces for time, the replay cache and device keys
 //! ([`Clock`], [`ReplayGuard`], [`DeviceKeyProvider`]), the keys of a manifest signer
 //! ([`Signer`]), verification of the key manifest ([`verify_manifest`]) with key choice and the
@@ -36,10 +37,12 @@ pub use codec::{
     VERSION, encode_header, fresh_request_id, info, parse_meta, parse_request, parse_response,
     response_aad,
 };
-pub use crypto::{RequestContext, Response, open, open_response, seal, seal_response};
-pub use crypto_sig::Signer;
+pub use crypto::{RequestContext, Response, open, open_response, seal, seal_response, seal_signed};
+pub use crypto_sig::{DeviceKey, Signer};
 pub use error::{ConfigError, EnvelopeError, Result};
-pub use interfaces::{Clock, DeviceKeyProvider, DeviceKeys, Insert, Partition, ReplayGuard};
+pub use interfaces::{
+    Clock, DeviceKeyProvider, DeviceKeys, EcdsaSigner, Insert, Partition, ReplayGuard,
+};
 pub use manifest::{MAX_MANIFEST, Manifest, ManifestKey, ManifestState, Policy, verify_manifest};
 pub use policy::{Request, ServerKey, ServerKeys, check_request};
 pub use rand::{TryCryptoRng, TryRng};
