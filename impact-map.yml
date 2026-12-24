@@ -105,7 +105,8 @@ jobs:
   gocheck:
     paths: [tools/gocheck/**, test-vectors/**]
     run: >-
-      test -z "$(gofmt -l tools/gocheck)" &&
+      out="$(gofmt -l tools/gocheck)" &&
+      { test -z "$out" || { echo "not formatted: $out"; false; }; } &&
       go -C tools/gocheck vet ./... &&
       npm ci --prefix scripts &&
       scripts/conformance gocheck
