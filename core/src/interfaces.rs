@@ -4,7 +4,8 @@
 use core::fmt;
 
 /// The time source (3.6.1). The core has no system clock: its functions take `now: u64`, and
-/// the client and server contexts (T3.1, #23) read the clock once per call and pass it down.
+/// [`ServerContext`](crate::ServerContext) and the client context (T3.1, #23) read the clock
+/// once per call and pass it down.
 ///
 /// ```
 /// use envelopeq_core::Clock;

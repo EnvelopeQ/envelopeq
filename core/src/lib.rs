@@ -9,12 +9,12 @@
 //! ([`Signer`]), verification of the key manifest ([`verify_manifest`]) with key choice and the
 //! effective policy ([`Manifest`]), the
 //! server's policy, keys and checks before the open ([`Policy::server`], [`ServerKeys`],
-//! [`check_request`]) and their errors ([`EnvelopeError`], [`ConfigError`]); the rest of the
-//! cryptography comes in later modules.
+//! [`check_request`]), the server context that runs every server check in order
+//! ([`ServerContext`]) and their errors ([`EnvelopeError`], [`ConfigError`]).
 //!
-//! The server checks after the open (3.5: request header, time, device signature, replay) are
-//! not public until `ServerContext` (#23). Without them an opened request has no replay
-//! protection and must not have a side effect.
+//! A server uses [`ServerContext::open`]. [`check_request`] and [`open`] alone skip the checks
+//! after the open (3.5: request header, time, device signature, replay): such a request has no
+//! replay protection and must not have a side effect.
 //!
 //! Randomness comes in through [`TryCryptoRng`] of `rand` 0.10, re-exported here so that
 //! bindings implement the same trait. That makes `rand` part of this crate's public API: a
@@ -30,8 +30,9 @@ mod error;
 mod interfaces;
 mod manifest;
 mod policy;
+mod server;
 
-pub use checks::SKEW;
+pub use checks::{DeviceSignatures, SKEW};
 pub use codec::{
     BoundValues, Device, HDR_LEN, KEY_ID_LEN, MAX_ENVELOPE_SIZE, Meta, RequestParts, Suite,
     VERSION, encode_header, fresh_request_id, info, parse_meta, parse_request, parse_response,
@@ -46,9 +47,10 @@ pub use interfaces::{
 pub use manifest::{MAX_MANIFEST, Manifest, ManifestKey, ManifestState, Policy, verify_manifest};
 pub use policy::{Request, ServerKey, ServerKeys, check_request};
 pub use rand::{TryCryptoRng, TryRng};
+pub use server::{Opened, Refusal, ServerConfig, ServerContext, ServerResponse};
 
-/// Not API: no semver promise. The checks of 3.5 for the vector runner in `tests/`; it goes
-/// away when `ServerContext` (T3.1, #23) is built on them.
+/// Not API: no semver promise. The checks of 3.5 for the vector runners in `tests/`; it goes
+/// away when they run through [`ServerContext`] (T3.1, #23).
 #[doc(hidden)]
 pub mod __vector_tests {
     pub use crate::checks::{DeviceSignatures, check_device, check_meta, record_request};

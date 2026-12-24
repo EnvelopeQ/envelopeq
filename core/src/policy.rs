@@ -178,7 +178,7 @@ impl fmt::Debug for Request<'_> {
 ///
 /// The checks of 3.5 (request header, time, device signature, replay) must pass after the open
 /// and before the request has any side effect: this function and `open` alone give no replay
-/// protection. Those checks are not public until `ServerContext` (#23).
+/// protection. [`ServerContext::open`](crate::ServerContext::open) runs them all.
 ///
 /// The integration also checks the size against `Content-Length` and while it reads the body,
 /// before the whole body is in memory.
@@ -204,9 +204,7 @@ pub fn check_request<'a, 'k>(
     now: u64,
 ) -> Result<(RequestParts<'a>, BoundValues<'a>, &'k ServerKey), EnvelopeError> {
     // Step 1.
-    if request.content_type != Some(b"application/envelopeq-request") {
-        return Err(EnvelopeError::WrongContentType);
-    }
+    check_content_type(request.content_type)?;
     // Steps 2 to 4.
     let parts = parse_request(request.body, policy.max_envelope_size())?;
     // `Policy::server` rules this out, but a client's effective policy can have it (2.4.2).
@@ -231,6 +229,14 @@ pub fn check_request<'a, 'k>(
         return Err(EnvelopeError::SuiteNotAllowed);
     }
     Ok((parts, bound, key))
+}
+
+/// Step 1 of 1.3.5: the type is byte-exact, without parameters (E101).
+pub(crate) fn check_content_type(content_type: Option<&[u8]>) -> Result<(), EnvelopeError> {
+    if content_type != Some(b"application/envelopeq-request") {
+        return Err(EnvelopeError::WrongContentType);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

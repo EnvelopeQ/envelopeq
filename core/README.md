@@ -42,8 +42,11 @@ policy, device signatures.
   `EcdsaSigner`, the callback to the keystore of the device (3.1).
 - `checks`: the server checks of 3.5 after the open: `meta`, time and signature required
   (E401, E402, E406), the device and its signatures (E404, E405), then the replay cache (E403,
-  E407). Each step takes the result of the one before. Not public until the server context
-  runs them (#23).
+  E407). Each step takes the result of the one before. Not public: `server` runs them.
+- `server`: `ServerContext`, one per service, runs every server check of 1.3.5 and 3.5 in one
+  `open`, so a binding cannot skip or reorder them. A failure is a `Refusal` with the complete
+  response to send: unencrypted (`spec/02-manifest-policy.md` 2.6.1) or encrypted (3.8).
+  `Opened` gives the body and the `device_id`, and seals the response.
 - `error`: `EnvelopeError`, one variant per spec code, each with `code()` (`"E103"`) and a
   short fixed text that never contains input bytes. `problem()` gives the status and
   plaintext of the encrypted error response (3.8). `ConfigError`, without a code, is for a

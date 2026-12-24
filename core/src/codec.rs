@@ -23,7 +23,7 @@ pub(crate) const SIGNED_META_LEN: usize = 3414;
 
 const MAX_METHOD: usize = 32;
 const MAX_TARGET: usize = 8192;
-const MAX_CONTENT_TYPE: usize = 256;
+pub(crate) const MAX_CONTENT_TYPE: usize = 256;
 const INFO_LABEL: &[u8] = b"envelopeq request";
 
 /// A suite of spec 1.2: KEM, KDF and AEAD.

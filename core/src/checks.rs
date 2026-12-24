@@ -2,8 +2,8 @@
 //! and [`record_request`] (step 5).
 //!
 //! Each step takes the result of the one before, so none can be skipped or reordered, and only
-//! the last one hands out the body and the `device_id`. Not public API until `ServerContext`
-//! (T3.1, #23) runs them.
+//! the last one hands out the body and the `device_id`. Not public API:
+//! [`ServerContext::open`](crate::ServerContext::open) runs them.
 
 use core::fmt;
 
@@ -18,9 +18,10 @@ use crate::interfaces::{DeviceKeyProvider, Insert, Partition, ReplayGuard};
 pub const SKEW: u64 = 300;
 
 /// Whether a request must carry a device signature (3.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeviceSignatures {
     /// An unsigned request is E406.
+    #[default]
     Required,
     /// Unsigned requests are accepted.
     Optional,
