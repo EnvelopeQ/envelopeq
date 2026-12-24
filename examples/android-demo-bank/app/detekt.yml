@@ -1,0 +1,4 @@
+# Composable functions are PascalCase by Compose convention.
+naming:
+  FunctionNaming:
+    ignoreAnnotated: ["Composable"]
