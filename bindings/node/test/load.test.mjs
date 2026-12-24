@@ -9,5 +9,10 @@ const { name } = require("../package.json");
 test("import loads the addon through the ESM entry", async () => {
   assert.equal(import.meta.resolve(name), new URL("../index.mjs", import.meta.url).href);
   const esm = await import(name);
-  assert.equal(esm.default, require(name));
+  const addon = require(name);
+  assert.equal(esm.default, addon);
+  // Only the name that the generated loader adds for itself is left out.
+  const names = Object.keys(addon).filter((name) => name !== "__napiBindingTarget");
+  assert.deepEqual(Object.keys(esm).sort(), [...names, "default"].sort());
+  for (const name of names) assert.equal(esm[name], addon[name]);
 });

@@ -1,8 +1,9 @@
 # EnvelopeQ server integrations for Node.js
 
 Express and Fastify middleware and a Redis replay cache (T3.5, #27). Work in progress: only the
-replay cache is here. Nothing uses it yet, because the Node binding (T3.4, #26) has no API. The
-package is not published to npm; `private: true` stays until the release pipeline exists.
+replay cache is here. Nothing uses it yet, because the Node binding (T3.4, #26) cannot open a
+request yet. The package is not published to npm; `private: true` stays until the release pipeline
+exists.
 
 ## Redis replay guard
 

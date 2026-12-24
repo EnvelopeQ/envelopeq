@@ -1,7 +1,8 @@
 # bindings
 
 One directory per language, each an idiomatic thin layer over `ffi/` (types, errors,
-async in the style of the language). HTTP integrations live in `integrations/`.
+async in the style of the language). `node/` is a layer over `core/` instead, because napi-rs
+cannot use the UniFFI surface. HTTP integrations live in `integrations/`.
 
 | Directory | Package | Integrations |
 | --- | --- | --- |

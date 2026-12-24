@@ -104,6 +104,7 @@ jobs:
     paths:
       - bindings/node/**
       - core/**
+      - test-vectors/**
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -111,7 +112,8 @@ jobs:
     run: >-
       cd bindings/node &&
       npm ci &&
-      npm run build &&
+      npm_new_version=0.0.0 npm run build &&
+      git diff --exit-code index.js index.d.ts &&
       npm test &&
       npm run lint
   node-http:
@@ -224,12 +226,12 @@ features:
       - "cd integrations/okhttp && ./gradlew test lint ktlintCheck detekt"
 
   - id: F50-node
-    description: Node binding, build side only - napi-rs crate, npm layout and prebuilds, no API yet (T3.4)
+    description: Node binding - napi-rs crate, npm layout, prebuilds, server options and head check, no open yet (T3.4)
     depends_on: [F12-core]
     paths:
       - "bindings/node/**"
     tests:
-      - "cd bindings/node && npm ci && npm run build && npm test && npm run lint"
+      - "cd bindings/node && npm ci && npm_new_version=0.0.0 npm run build && git diff --exit-code index.js index.d.ts && npm test && npm run lint"
 
   - id: F51-node-http
     description: Node server integrations - Redis replay guard, no middleware or binding yet (T3.5)

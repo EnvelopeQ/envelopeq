@@ -10,10 +10,14 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
-# The API follow-up of T3.4 needs its own table with `unsafe_code = "deny"`: the expansion
-# of `#[napi]` contains `#[allow(unsafe_code)]`, which `forbid` rejects.
-[lints]
-workspace = true
+# Not the workspace's table: the expansion of `#[napi]` contains `#[allow(unsafe_code)]`, which
+# `forbid` rejects. `deny` still refuses hand-written unsafe code. The rest is the same.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
 
 [dependencies]
 envelopeq-core = { path = "../../core", version = "0.0.0" }
@@ -21,6 +25,8 @@ envelopeq-core = { path = "../../core", version = "0.0.0" }
 # up at load time, so `cargo test --workspace` links on every OS.
 napi = { version = "3.18.0", default-features = false, features = ["dyn-symbols", "napi8"] }
 napi-derive = "3.9.0"
+# The buffer type of `ServerKey` for private keys.
+zeroize = "1"
 
 [build-dependencies]
 napi-build = "2.8.0"

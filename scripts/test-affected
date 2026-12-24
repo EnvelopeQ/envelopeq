@@ -101,7 +101,7 @@ check "gocheck file" $'rust\ngocheck' --base "$map_commit"
 reset
 
 touch_file test-vectors/v1/request.json
-check "vector file" $'rust\nrepo\ngocheck' --base "$map_commit"
+check "vector file" $'rust\nrepo\nnode\ngocheck' --base "$map_commit"
 reset
 
 touch_file bindings/README.md
