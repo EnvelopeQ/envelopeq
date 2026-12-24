@@ -31,8 +31,14 @@ cargo install --locked cargo-ndk --version 4.1.2
 ```sh
 ./gradlew assembleRelease verifyAar         # builds the AARs, checks the ABIs and classes
 ./gradlew test lint ktlintCheck detekt
-./gradlew connectedDebugAndroidTest         # loads the library; needs an emulator or a device
+./gradlew api35DebugAndroidTest             # loads the library on an emulator that Gradle manages
+./gradlew connectedDebugAndroidTest         # the same test on a running emulator or a device
 ```
+
+`api35DebugAndroidTest` is what CI runs. The first run downloads the emulator and an Android 15
+image. If it stops on a licence, accept it with
+`"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses`; the image for Apple silicon has
+one of its own.
 
 `-PrustAbis=arm64-v8a` (a comma-separated list) builds only the ABI of your emulator, which
 is faster. `verifyAar` always needs all four.

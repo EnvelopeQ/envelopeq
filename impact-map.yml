@@ -214,7 +214,7 @@ features:
       - "bindings/kotlin/**"
     tests:
       - "cd bindings/kotlin && ./gradlew test lint ktlintCheck detekt assembleDebugAndroidTest assembleRelease verifyAar"
-      - "cd bindings/kotlin && ./gradlew connectedDebugAndroidTest"
+      - "cd bindings/kotlin && ./gradlew api35DebugAndroidTest"
 
   - id: F21-okhttp
     description: OkHttp integration for Android - sealing interceptor and manifest cache, no binding yet (T3.3)
