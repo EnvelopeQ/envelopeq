@@ -125,7 +125,8 @@ npm ci --prefix ../../scripts
 ../../scripts/conformance node
 ```
 
-That build has the cargo feature `vector-tests`, with a class that gives the whole plaintext of a
+Repeat the build after every change to the Rust code, `core/` included: the runner uses the addon that
+is there. That build has the cargo feature `vector-tests`, with a class that gives the whole plaintext of a
 request and seals with a chosen nonce. Never ship it or use it in a server.
 
 On an Apple silicon Mac, the Intel prebuild is cross-built:

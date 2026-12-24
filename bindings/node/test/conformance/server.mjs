@@ -38,6 +38,15 @@ const same = (got, fields) => {
   const wrong = Object.keys(fields).find((name) => fields[name] !== true);
   return wrong ? fail(got, wrong) : pass;
 };
+/** The result of `check`, or a `fail` with the code that `VectorContext` threw. */
+const coded = (check) => {
+  try {
+    return check();
+  } catch (error) {
+    if (!/^E[1-4][0-9]{2}$/.test(error.message)) throw error;
+    return fail(error.message);
+  }
+};
 const hexOf = (b) => Buffer.from(b).toString("hex");
 const textOf = (b) => Buffer.from(b).toString("latin1");
 
@@ -104,11 +113,13 @@ async function requestChecks(v) {
     opened.dispose();
     const device = deviceId === undefined ? null : hexOf(deviceId);
     return {
-      open: same(code, {
-        plaintext: hexOf(contextOf(v).plaintext) === expected.plaintext,
-        body: hexOf(body) === expected.body,
-        device_id: device === expected.device_id,
-      }),
+      open: coded(() =>
+        same(code, {
+          plaintext: hexOf(contextOf(v).plaintext) === expected.plaintext,
+          body: hexOf(body) === expected.body,
+          device_id: device === expected.device_id,
+        }),
+      ),
     };
   }
   const open = right ? pass : fail(code);
@@ -121,6 +132,8 @@ async function requestChecks(v) {
 function errorResponse(v, { code, response: sent }) {
   const { status, body, problem } = v.expected;
   if (problem === undefined) {
+    // Not a field of the report. The client tells the two kinds of error apart by it (2.6.2).
+    assert.equal(sent.contentType, "application/problem+json", `${v.id}: content type`);
     return same(code, { status: sent.status === status, body: textOf(sent.body) === body });
   }
   if (sent.status !== status) return fail(code, "status");
@@ -145,7 +158,10 @@ async function checks(group, v, context) {
       return results;
     }
     case "response":
-      return { open: notImplemented, ...(sealed && { seal: sealResponse(v, context) }) };
+      return {
+        open: notImplemented,
+        ...(sealed && { seal: coded(() => sealResponse(v, context)) }),
+      };
     default:
       return { verify: notImplemented };
   }

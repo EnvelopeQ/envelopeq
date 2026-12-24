@@ -30,7 +30,8 @@ export const LANGUAGES = {
       { issue: 82, group: "response", check: "open", count: 25 }, // 2.6.2 and 3.8 on the client
     ],
   },
-  // The server half. Needs `npm run build:conformance` in bindings/node. Not started through npm:
+  // The server half. Needs `npm run build:conformance` in bindings/node, again after each change
+  // to the Rust code. Not started through npm:
   // without a shell, Windows cannot run npm.cmd.
   node: {
     command: ["node", "--test", "bindings/node/test/conformance/server.mjs"],
