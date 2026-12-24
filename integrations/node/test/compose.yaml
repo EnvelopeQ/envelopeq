@@ -1,0 +1,11 @@
+# The Redis of the replay guard tests. test/redis-server.ts starts and removes it.
+services:
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: [redis-server, --save, "", --appendonly, "no"]
+    ports: ["127.0.0.1::6379"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 1s
+      timeout: 2s
+      retries: 30

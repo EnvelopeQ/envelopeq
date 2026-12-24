@@ -114,6 +114,14 @@ jobs:
       npm run build &&
       npm test &&
       npm run lint
+  node-http:
+    paths: [integrations/node/**]
+    run: >-
+      cd integrations/node &&
+      npm ci &&
+      npm run lint &&
+      npm run build &&
+      npm test
 
 features:
   - id: F00-repo
@@ -206,6 +214,13 @@ features:
       - "bindings/node/**"
     tests:
       - "cd bindings/node && npm ci && npm run build && npm test && npm run lint"
+
+  - id: F51-node-http
+    description: Node server integrations - Redis replay guard, no middleware or binding yet (T3.5)
+    paths:
+      - "integrations/node/**"
+    tests:
+      - "cd integrations/node && npm ci && npm run lint && npm run build && npm test"
 
   - id: F90-android-demo-bank
     description: Android demo-bank app over plain HTTP, without the SDK yet (T2.10)

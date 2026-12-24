@@ -1,0 +1,44 @@
+{
+  "name": "@envelopeq/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "EnvelopeQ server integrations for Node.js: replay cache, Express and Fastify",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/envelopeq/envelopeq.git",
+    "directory": "integrations/node"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    "./redis": {
+      "import": "./dist/esm/redis.js",
+      "require": "./dist/cjs/redis.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node -e \"fs.writeFileSync('dist/cjs/package.json', JSON.stringify({ type: 'commonjs' }))\"",
+    "test": "node --test \"test/*.test.ts\"",
+    "lint": "biome ci --error-on-warnings && tsc"
+  },
+  "peerDependencies": {
+    "redis": "^6.4.0"
+  },
+  "peerDependenciesMeta": {
+    "redis": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "22.20.8",
+    "redis": "6.4.0",
+    "typescript": "7.1.2"
+  }
+}
