@@ -38,11 +38,13 @@ try {
 }
 const { opened, refused } = result;
 if (refused) return send(refused.response);
+const plaintext = opened.body; // a copy that is yours to overwrite
 try {
-  const answer = await handle(opened.body, opened.deviceId);
+  const answer = await handle(plaintext, opened.deviceId);
   send(opened.seal(200, "application/json", answer));
 } finally {
-  opened.dispose(); // also if handle() throws; does nothing after seal()
+  plaintext.fill(0); // also if handle() throws
+  opened.dispose(); // does nothing after seal()
 }
 ```
 
@@ -53,7 +55,8 @@ Options:
 - Signed requests are the default. Without `deviceKeys` the server starts only with
   `deviceSignatures: "optional"`.
 - The constructor copies the private keys. Your `privateKey` buffer stays yours: overwrite it with
-  `fill(0)` afterwards, because the server keeps the options object alive.
+  `fill(0)` afterwards. With `deviceKeys` or `clock`, the server keeps the options object, and so
+  that buffer, alive.
 - `server.dispose()` ends a server whose keys are retired: the addon overwrites its copy as soon as
   the opens that are running have ended. Without it, that waits for the garbage collector, and for
   good if a callback refers to the server.
@@ -72,13 +75,20 @@ Requests:
 - `open` runs on threads of the addon and does not block the event loop. The callbacks run on the
   JavaScript thread, as methods of the object they were given on. The constructor reads them once.
 - A callback that throws, rejects, gives a wrong value or does not answer within
-  `callbackTimeoutMs` (5000, at most 60000) refuses the request: E407 for `replayGuard`, E404 for
+  `callbackTimeoutMs` (5000, at most 10000) refuses the request: E407 for `replayGuard`, E404 for
   `deviceKeys`, E310 for `clock`. Its error is dropped, so log it in the callback.
+- A `replayGuard` of your own must compare `expiresAt` with its own clock, in the same atomic
+  operation as the insert, and answer `"unavailable"` if it has passed. Otherwise a replay that
+  arrives late, after the first entry has expired, runs a second time. `RedisReplayGuard` does this.
 - At most `maxConcurrentOpens` (64) requests are opened at the same time, and `maxWaitingOpens` (192)
-  wait. That is up to 256 envelopes of 1 MiB in memory. A call over both limits rejects at once with
-  the `code` `"ERR_SERVER_BUSY"`. The request was not looked at and is not in the replay guard:
-  answer with a plain 503 without a body, not with `application/problem+json`. Answer any other
-  rejection with a 500.
+  wait. That is up to 256 envelopes of 1 MiB in memory, and up to 64 MiB more for the plaintext of
+  the opens that are running. A call over both limits rejects at once with the `code`
+  `"ERR_SERVER_BUSY"`. The request was not looked at and is not in the replay guard: answer with a
+  plain 503 without a body, not with `application/problem+json`. Answer any other rejection with a
+  500.
+- Limit the request rate before `open`. `deviceKeys` runs before the signatures are checked, so with
+  a slow device store, valid envelopes with random device IDs can fill all places, and other clients
+  get `"ERR_SERVER_BUSY"`.
 - Requests that are already opened do not count for these limits: limit how many your handlers work
   on at the same time.
 - End every opened request with `seal` or `dispose`. Both overwrite the plaintext in the addon. The

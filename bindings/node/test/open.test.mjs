@@ -320,7 +320,7 @@ test("of 200 parallel opens of one request one succeeds", async () => {
     seen.add(entry);
     return "inserted";
   };
-  const server = accepting({ replayGuard: { insert }, callbackTimeoutMs: 60_000 });
+  const server = accepting({ replayGuard: { insert }, callbackTimeoutMs: 10_000 });
   const codes = await Promise.all(Array.from({ length: 200 }, () => outcome(server)));
   assert.equal(codes.filter((code) => code === "opened").length, 1);
   assert.equal(codes.filter((code) => code === "E403").length, 199);

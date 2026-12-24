@@ -90,9 +90,11 @@ pub(crate) fn server(options: Unknown<'_>) -> Result<(ServerContext, Workers)> {
         limit("maxConcurrentOpens", 1, u32::MAX, 64)?,
         limit("maxWaitingOpens", 0, u32::MAX, 192)?,
     );
-    // The time is read once, before `deviceKeys` and `insert`. If they could take longer than SKEW,
-    // the entry of the first request could expire before its replay is inserted (spec 3.7.2).
-    let timeout = Duration::from_millis(limit("callbackTimeoutMs", 1, 60_000, 5000)? as u64);
+    // The time is read once, and then the clock's answer, `deviceKeys` and `insert` can each take
+    // this long. A replay that is inserted late can reach the guard after the first entry has
+    // expired. The limit only makes that window smaller: the guard closes it by comparing
+    // `expiresAt` with its own clock, as `ReplayGuard` in `options.d.ts` requires.
+    let timeout = Duration::from_millis(limit("callbackTimeoutMs", 1, 10_000, 5000)? as u64);
 
     // The functions found here are the ones that are called: no property is read again.
     let unusable =

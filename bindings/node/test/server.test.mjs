@@ -71,7 +71,7 @@ test("an option of the wrong type is a TypeError", () => {
     replayGuard: [undefined, null, CANARY, {}, { insert: CANARY }],
     deviceKeys: [null, CANARY, {}],
     clock: [null, CANARY, 1],
-    callbackTimeoutMs: [null, CANARY, 0, -1, 1.5, Number.NaN, Infinity, 60_001, 1n],
+    callbackTimeoutMs: [null, CANARY, 0, -1, 1.5, Number.NaN, Infinity, 10_001, 1n],
     maxConcurrentOpens: [null, CANARY, 0, -1, 1.5, Number.NaN, Infinity, 2 ** 32],
     maxWaitingOpens: [null, CANARY, -1, 1.5, Number.NaN, Infinity, 2 ** 32],
   };
