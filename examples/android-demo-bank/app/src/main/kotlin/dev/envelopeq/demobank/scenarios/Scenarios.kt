@@ -69,9 +69,6 @@ public class Scenarios(
         return outcome
     }
 
-    private fun pinOutcome(result: ApiResult<Boolean>): String =
-        if (result is ApiResult.Success) "ok verified=${result.value}" else outcome(result)
-
     /** One request object, serialized the same way twice, so both bodies are byte-identical. */
     private suspend fun replay(): String {
         val payment = DEMO_PAYMENT.copy(reference = "replay")
@@ -91,6 +88,10 @@ public class Scenarios(
             )
     }
 }
+
+/** Like [outcome], but a success reads `ok verified=<b>`: a wrong PIN is a success with `false`. */
+internal fun pinOutcome(result: ApiResult<Boolean>): String =
+    if (result is ApiResult.Success) "ok verified=${result.value}" else outcome(result)
 
 /**
  * A short, body-free text for [result]: `ok`, `error <status> [code]`, `error network <kind>` or

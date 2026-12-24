@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -16,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -33,7 +37,11 @@ private val TABS = listOf("Accounts", "Pay", "PIN", "Scenarios")
 public fun DemoBankApp(bank: DemoBank) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val baseUrl by bank.baseUrl.collectAsState()
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        // Target SDK 35 draws edge to edge, so keep clear of the system bars and the keyboard.
+        Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         OutlinedTextField(
             value = baseUrl,
             onValueChange = { bank.baseUrl.value = it },
@@ -77,7 +85,8 @@ private fun PayScreen(vm: PayViewModel) {
 @Composable
 private fun PinScreen(vm: PinViewModel) {
     val outcome by vm.outcome.collectAsState()
-    var pin by rememberSaveable { mutableStateOf("") }
+    // Not rememberSaveable: the PIN must not go into the saved instance state.
+    var pin by remember { mutableStateOf("") }
     OutlinedTextField(
         value = pin,
         onValueChange = { pin = it },

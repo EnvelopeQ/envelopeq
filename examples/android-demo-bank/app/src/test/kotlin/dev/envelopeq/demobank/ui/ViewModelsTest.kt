@@ -100,6 +100,16 @@ class ViewModelsTest {
     }
 
     @Test
+    fun aWrongPinIsShownAsNotVerified() {
+        server.enqueue(json(200, """{"verified":false}"""))
+        val vm = PinViewModel(bank)
+
+        vm.verify("0000")
+
+        assertEquals("ok verified=false", vm.outcome.value)
+    }
+
+    @Test
     fun anInvalidBaseUrlSendsNothing() {
         bank.baseUrl.value = "not a url"
         val vm = AccountsViewModel(bank)

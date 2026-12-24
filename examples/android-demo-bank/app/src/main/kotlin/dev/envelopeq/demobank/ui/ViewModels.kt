@@ -10,6 +10,7 @@ import dev.envelopeq.demobank.scenarios.OutcomeLog
 import dev.envelopeq.demobank.scenarios.Scenario
 import dev.envelopeq.demobank.scenarios.Scenarios
 import dev.envelopeq.demobank.scenarios.outcome
+import dev.envelopeq.demobank.scenarios.pinOutcome
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,13 +110,13 @@ public class PayViewModel(
     }
 }
 
-/** PIN screen: `POST /pin/verify`. The PIN is not kept after the call. */
+/** PIN screen: `POST /pin/verify`. The view model does not keep the PIN. */
 public class PinViewModel(
     private val bank: DemoBank,
 ) : OutcomeViewModel() {
     /** Checks [pin] against the server. */
     public fun verify(pin: String) {
-        launchCall { bank.api()?.verifyPin(pin)?.let(::outcome) ?: INVALID_BASE_URL }
+        launchCall { bank.api()?.verifyPin(pin)?.let(::pinOutcome) ?: INVALID_BASE_URL }
     }
 }
 
