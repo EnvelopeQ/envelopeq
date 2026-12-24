@@ -5,8 +5,8 @@
 export interface RedisClient {
   /** Runs a Lua script. */
   eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
-  /** Reads a section of the server information. A cluster client does not have it. */
-  info?(section: string): Promise<unknown>;
+  /** Reads a section of the server information. A cluster client asks one of its nodes. */
+  info(section: string): Promise<unknown>;
 }
 
 /** The answer of {@link RedisReplayGuard.insert} (spec 3.7.2). */
@@ -26,20 +26,23 @@ export interface RedisReplayGuardOptions {
   timeoutMs?: number;
   /**
    * Set it when Redis does not show its `maxmemory_policy`, as some managed services do, and you
-   * have checked that it is `noeviction`. A policy that Redis does show is still checked.
+   * have checked that it is `noeviction`. It also lets `create` pass when it cannot reach Redis.
+   * A policy that `create` can read is still checked.
    */
   assumeNoEviction?: boolean;
 }
 
 // KEYS: entry, partition. ARGV: expiresAt, expiresAt + 1, quota, request ID.
 // Every check comes before the first write, and Redis runs the script as one atomic operation.
+// SET has to be the first write: a full Redis refuses it, but once a script has written anything,
+// Redis lets its other writes through.
 const INSERT = `
 local now = redis.call('TIME')[1]
 if tonumber(now) > tonumber(ARGV[1]) then return -1 end
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
-redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. now)
-if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[3]) then return -1 end
+if redis.call('ZCOUNT', KEYS[2], now, '+inf') >= tonumber(ARGV[3]) then return -1 end
 redis.call('SET', KEYS[1], '1', 'EXAT', ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. now)
 redis.call('ZADD', KEYS[2], ARGV[1], ARGV[4])
 local last = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')[2]
 redis.call('EXPIREAT', KEYS[2], string.format('%.0f', tonumber(last) + 1))
@@ -49,8 +52,8 @@ return 1
 /**
  * A replay cache in Redis 6.2 or newer that keeps the `ReplayGuard` contract of spec 3.7.2.
  *
- * All server instances of a service must use the same Redis. The README lists what else the
- * operator has to ensure.
+ * All server instances of a service must use the same Redis, and the client must be created with
+ * `disableOfflineQueue: true`. The README says why and lists what else the operator has to ensure.
  *
  * @example
  * const guard = await RedisReplayGuard.create(client, { quotas: { unsigned: 50_000 } });
@@ -87,7 +90,7 @@ export class RedisReplayGuard {
     options: RedisReplayGuardOptions,
   ): Promise<RedisReplayGuard> {
     const guard = new RedisReplayGuard(client, options);
-    const info = await guard.#ask(async () => client.info?.("memory"));
+    const info = await guard.#ask(async () => client.info("memory"));
     const policy = /^maxmemory_policy:(\S+)/m.exec(typeof info === "string" ? info : "")?.[1];
     if (policy === undefined && !options.assumeNoEviction) {
       throw new Error("cannot read the Redis maxmemory_policy; see assumeNoEviction");
@@ -114,9 +117,9 @@ export class RedisReplayGuard {
   ): Promise<InsertResult> {
     const signed = partition !== "unsigned";
     if (
-      service.length === 0 ||
-      requestId.length !== 16 ||
-      (signed && partition.length !== 16) ||
+      !(service instanceof Uint8Array && service.length > 0) ||
+      !(requestId instanceof Uint8Array && requestId.length === 16) ||
+      (signed && !(partition instanceof Uint8Array && partition.length === 16)) ||
       !Number.isSafeInteger(expiresAt)
     ) {
       return "unavailable";

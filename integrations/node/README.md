@@ -26,12 +26,16 @@ const guard = await RedisReplayGuard.create(client, { quotas: { unsigned: 50_000
   which you have to choose.
 - `create` refuses a Redis whose `maxmemory_policy` is not `noeviction`, because any other policy
   can drop entries that have not expired. If your Redis hides the policy, check it yourself and
-  set `assumeNoEviction`. A cluster client cannot read it, so check it on every node.
+  set `assumeNoEviction`.
+- Create the client with `disableOfflineQueue: true`. Otherwise node-redis keeps the commands of an
+  outage and runs them after it, so requests that were already refused use up the quotas.
 
 The code cannot check these, so you have to:
 
-- **One Redis for a service.** All server instances of a service use the same Redis and the same
-  `prefix`. Otherwise a replay sent to another instance is accepted.
+- **One Redis for a service.** All server instances of a service use the same Redis, database
+  number and `prefix`. Otherwise a replay sent to another instance is accepted.
+- **No eviction, everywhere and always.** `create` reads the policy once, from one node. Keep
+  `noeviction` on every cluster node and on every replica that can take over.
 - **Clocks.** The servers and Redis keep their clocks within 300 seconds of each other, for
   example with NTP.
 - **Lost writes.** Redis replicates asynchronously. A failover, or a restart without

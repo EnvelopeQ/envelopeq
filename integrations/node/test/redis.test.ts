@@ -112,6 +112,33 @@ test("each partition has its own quota", async () => {
   assert.equal(await insert(id()), "inserted");
 });
 
+test("a Redis that is out of memory is unavailable and writes nothing", async () => {
+  const guard = await guardWith();
+  const [service, requestId] = [id(), id()];
+  const expiresAt = (await storeTime()) + 600;
+  await client.configSet("maxmemory", "1");
+  try {
+    assert.equal(await guard.insert(service, "unsigned", requestId, expiresAt), "unavailable");
+    const keys = [entryKey(service, requestId), partitionKey(service, "unsigned")];
+    assert.equal(await client.exists(keys), 0);
+  } finally {
+    await client.configSet("maxmemory", "0");
+  }
+});
+
+test("the default device quota is 1000, and the prefix starts every key", async () => {
+  const prefix = `test-${b64(id())}`;
+  const guard = await guardWith({ prefix });
+  const [service, device] = [id(), id()];
+  const expiresAt = (await storeTime()) + 600;
+  const answers = await Promise.all(
+    Array.from({ length: 1001 }, () => guard.insert(service, device, id(), expiresAt)),
+  );
+  assert.equal(answers.filter((a) => a === "inserted").length, 1000);
+  assert.equal(answers.filter((a) => a === "unavailable").length, 1);
+  assert.equal(await client.zCard(`${prefix}:{${b64(service)}}:p:${b64(device)}`), 1000);
+});
+
 test("arguments the store cannot record are unavailable", async () => {
   const guard = await guardWith();
   const expiresAt = (await storeTime()) + 600;
@@ -119,6 +146,10 @@ test("arguments the store cannot record are unavailable", async () => {
   assert.equal(await insert(id(), "unsigned", randomBytes(15), expiresAt), "unavailable");
   assert.equal(await insert(id(), randomBytes(17), id(), expiresAt), "unavailable");
   assert.equal(await insert(new Uint8Array(), "unsigned", id(), expiresAt), "unavailable");
+  // From JavaScript, without the type check.
+  const text = "sixteen letters!" as unknown as Uint8Array;
+  assert.equal(await insert(id(), text, id(), expiresAt), "unavailable");
+  assert.equal(await insert(id(), "unsigned", text, expiresAt), "unavailable");
   for (const bad of [Number.NaN, 1.5, -1, 2 ** 53]) {
     assert.equal(await insert(id(), "unsigned", id(), bad), "unavailable");
   }
@@ -143,6 +174,7 @@ test("a store that fails is unavailable", async () => {
       { assumeNoEviction: true },
       {
         eval: async () => answer,
+        info: async () => "",
       },
     );
     assert.equal(await odd.insert(id(), "unsigned", id(), expiresAt), "unavailable");
