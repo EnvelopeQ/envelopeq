@@ -1,12 +1,12 @@
 //! Helpers of the vector tests in `tests/`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use envelopeq_core::__vector_tests::DeviceSignatures;
 use envelopeq_core::{
-    DeviceKeyProvider, DeviceKeys, EnvelopeError, Insert, Partition, Policy, ReplayGuard, Request,
-    ServerKey, ServerKeys, Suite,
+    Clock, DeviceKeyProvider, DeviceKeys, DeviceSignatures, EnvelopeError, Insert, Partition,
+    Policy, ReplayGuard, Request, Response, ServerConfig, ServerContext, ServerKey, ServerKeys,
+    ServerResponse, Suite,
 };
 use rand::{TryCryptoRng, TryRng};
 use serde_json::Value;
@@ -52,7 +52,7 @@ impl TryCryptoRng for Fixed {}
 type Entries = HashSet<(Vec<u8>, [u8; 16])>;
 
 /// An in-memory guard.
-pub struct TestGuard {
+struct TestGuard {
     entries: Mutex<Entries>,
     available: bool,
 }
@@ -75,7 +75,7 @@ impl ReplayGuard for TestGuard {
 impl TestGuard {
     /// The guard of a request vector, in the state every vector starts from (5.3). `file` is
     /// `request.json`.
-    pub fn new(file: &Value, vector: &Value) -> Self {
+    fn new(file: &Value, vector: &Value) -> Self {
         let service = file["service"]
             .as_str()
             .unwrap_or_else(|| panic!("no service"));
@@ -103,7 +103,7 @@ impl TestGuard {
 }
 
 /// The provider of `server.devices` in `request.json` (5.3), by service and `device_id`.
-pub struct TestDevices(HashMap<(Vec<u8>, Vec<u8>), DeviceKeys>);
+struct TestDevices(HashMap<(Vec<u8>, Vec<u8>), DeviceKeys>);
 
 impl DeviceKeyProvider for TestDevices {
     fn keys(&self, service: &[u8], device_id: &[u8; 16]) -> Option<DeviceKeys> {
@@ -113,7 +113,7 @@ impl DeviceKeyProvider for TestDevices {
 
 impl TestDevices {
     /// The entries as the file gives them; some are wrong on purpose.
-    pub fn new(file: &Value) -> Self {
+    fn new(file: &Value) -> Self {
         let service = file["service"]
             .as_str()
             .unwrap_or_else(|| panic!("no service"));
@@ -180,11 +180,45 @@ pub fn request<'a>(vector: &'a Value, body: &'a [u8]) -> Request<'a> {
     }
 }
 
-/// The `device_signatures` setting of a request vector.
-pub fn device_signatures(vector: &Value) -> DeviceSignatures {
-    match vector["device_signatures"].as_str() {
-        Some("required") => DeviceSignatures::Required,
-        Some("optional") => DeviceSignatures::Optional,
-        _ => panic!("{}: unknown device_signatures", vector["id"]),
+/// A clock that always gives this time.
+struct At(u64);
+
+impl Clock for At {
+    fn now(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The server of a request vector: that of `request.json`, with the vector's own settings.
+pub fn config(file: &Value, vector: &Value) -> ServerConfig {
+    let (keys, policy) = server(file);
+    let now = file["server"]["now"].as_u64();
+    ServerConfig {
+        keys,
+        policy,
+        device_signatures: match vector["device_signatures"].as_str() {
+            Some("required") => DeviceSignatures::Required,
+            Some("optional") => DeviceSignatures::Optional,
+            _ => panic!("{}: unknown device_signatures", vector["id"]),
+        },
+        replay_guard: Arc::new(TestGuard::new(file, vector)),
+        devices: Some(Arc::new(TestDevices::new(file))),
+        clock: Arc::new(At(now.unwrap_or_else(|| panic!("no now")))),
+    }
+}
+
+/// The context of [`config`].
+pub fn context(file: &Value, vector: &Value) -> ServerContext {
+    ServerContext::new(config(file, vector)).unwrap_or_else(|_| panic!("server config"))
+}
+
+/// A server's response as the client receives it.
+pub fn received(r: &ServerResponse) -> Response<'_> {
+    Response {
+        status: r.status,
+        content_type: Some(r.content_type.as_bytes()),
+        content_encoding: None,
+        envelopeq_content_type: r.envelopeq_content_type.as_deref(),
+        body: &r.body,
     }
 }

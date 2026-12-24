@@ -23,9 +23,7 @@ export const REPORT_ENV = "ENVELOPEQ_CONFORMANCE_REPORT";
 export const LANGUAGES = {
   rust: {
     command: ["cargo", "test", "--locked", "-p", "envelopeq-core", "--test", "conformance"],
-    leftOut: [
-      { group: "request", check: "unencrypted_error", reason: "the server integrations write this response (2.6.1)" },
-    ],
+    leftOut: [],
     pending: [
       { issue: 82, group: "response", check: "open", count: 25 }, // 2.6.2 and 3.8 on the client
     ],

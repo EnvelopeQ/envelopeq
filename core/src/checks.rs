@@ -28,7 +28,7 @@ pub enum DeviceSignatures {
 }
 
 /// A request that passed steps 1 to 3 of 3.5. `Debug` prints only the `kind`.
-pub struct Checked<'a> {
+pub(crate) struct Checked<'a> {
     meta: Meta<'a>,
     body: &'a [u8],
 }
@@ -43,11 +43,15 @@ impl fmt::Debug for Checked<'_> {
 
 /// A request that also passed step 4 of 3.5: it is unsigned, or both signatures verified.
 #[derive(Debug)]
-pub struct Authenticated<'a>(Checked<'a>);
+pub(crate) struct Authenticated<'a>(Checked<'a>);
 
 /// Steps 1 to 3 of 3.5, in that order: `meta` parses (E401), its `timestamp` is within
 /// [`SKEW`] of `now` (E402), and it is signed if `signatures` requires it (E406).
-pub fn check_meta(plaintext: &[u8], now: u64, signatures: DeviceSignatures) -> Result<Checked<'_>> {
+pub(crate) fn check_meta(
+    plaintext: &[u8],
+    now: u64,
+    signatures: DeviceSignatures,
+) -> Result<Checked<'_>> {
     let (meta, body) = parse_meta(plaintext)?;
     if meta.timestamp.abs_diff(now) > SKEW {
         return Err(EnvelopeError::ClockSkew);
@@ -64,7 +68,7 @@ pub fn check_meta(plaintext: &[u8], now: u64, signatures: DeviceSignatures) -> R
 ///
 /// `service` is the one of the server keys (3.4), and `parts` and `bound` are the values the
 /// request was opened with.
-pub fn check_device<'a>(
+pub(crate) fn check_device<'a>(
     checked: Checked<'a>,
     provider: Option<&dyn DeviceKeyProvider>,
     service: &[u8],
@@ -101,7 +105,7 @@ pub fn check_device<'a>(
 /// Step 5 of 3.5: records the request in the guard. E403 if its `request_id` is already
 /// there, E407 if the guard cannot answer. Returns what the application gets: the verified
 /// `device_id` of a signed request, and the body.
-pub fn record_request<'a>(
+pub(crate) fn record_request<'a>(
     guard: &dyn ReplayGuard,
     service: &[u8],
     request: Authenticated<'a>,

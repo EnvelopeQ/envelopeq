@@ -8,13 +8,10 @@
 
 mod common;
 
-use common::{
-    Fixed, TestDevices, TestGuard, device_signatures, hex, request, server as server_config,
-};
-use envelopeq_core::__vector_tests::{check_device, check_meta, record_request};
+use common::{Fixed, context, hex, received, request, server};
 use envelopeq_core::{
-    BoundValues, EnvelopeError, ManifestState, Policy, RequestContext, Response, Signer, Suite,
-    check_request, open, open_response, seal, seal_response, verify_manifest,
+    BoundValues, EnvelopeError, ManifestState, Policy, Refusal, RequestContext, Response, Signer,
+    Suite, check_request, open, open_response, seal, seal_response, verify_manifest,
 };
 use serde_json::{Value, json};
 
@@ -89,76 +86,85 @@ fn seal_request(file: &Value, v: &Value) -> Result<(Vec<u8>, RequestContext), En
     )
 }
 
-/// `open` and `encrypted_error` of a request vector. The second counts only for a vector with
-/// a `problem`; it is the same as the first when there is no error to send.
+/// `open` of a request vector, and the check of its error response: `encrypted_error` for a
+/// vector with a `problem`, else `unencrypted_error`. The second is the same as the first when
+/// there is no error to send.
 fn open_request(file: &Value, v: &Value) -> (Outcome, Outcome) {
     let both = |outcome| (outcome, outcome);
-    let server = &file["server"];
     let expected = &v["expected"];
     let want = expected["error"].as_str();
-    let before_3_5 = want.is_some() && expected["problem"].is_null();
     let envelope = hex(&v["body"]);
-    let (keys, policy) = server_config(file);
-    let now = number(&server["now"]);
-    let opened = check_request(&request(v, &envelope), &keys, &policy, now).and_then(
-        |(parts, bound, key)| Ok((open(&parts, key.private_key(), &bound)?, parts, bound)),
-    );
-    let ((plaintext, ctx), parts, bound) = match opened {
-        Ok(_) if before_3_5 => return both(Fail("ok", None)),
-        Ok(opened) => opened,
-        Err(e) => return both(same_code(e, want)),
-    };
-    // Only a positive vector has an expected plaintext.
-    let plaintext_want = match want {
-        None => &expected["plaintext"],
-        Some(_) => &v["seal"]["plaintext"],
-    };
-    if *plaintext != hex(plaintext_want) {
-        return both(Fail("ok", Some("plaintext")));
-    }
+    let request = request(v, &envelope);
 
-    let guard = TestGuard::new(file, v);
-    let devices = TestDevices::new(file);
-    let result = check_meta(&plaintext, now, device_signatures(v))
-        .and_then(|c| check_device(c, Some(&devices), keys.service(), &parts, &bound))
-        .and_then(|a| record_request(&guard, keys.service(), a));
-    match result {
+    // The plaintext of step 7, which `Opened` does not give out.
+    let (keys, policy) = server(file);
+    let now = number(&file["server"]["now"]);
+    let step_7 = check_request(&request, &keys, &policy, now)
+        .and_then(|(parts, bound, key)| open(&parts, key.private_key(), &bound));
+    let fails_before_3_5 = want.is_some() && expected["problem"].is_null();
+    let ctx = match step_7 {
+        Ok(_) if fails_before_3_5 => return both(Fail("ok", None)),
+        Ok((plaintext, ctx)) => {
+            // Only a positive vector has an expected plaintext.
+            let plaintext_want = match want {
+                None => &expected["plaintext"],
+                Some(_) => &v["seal"]["plaintext"],
+            };
+            if *plaintext != hex(plaintext_want) {
+                return both(Fail("ok", Some("plaintext")));
+            }
+            Some(ctx)
+        }
+        Err(e) if !fails_before_3_5 => return both(Fail(e.code(), None)),
+        Err(_) => None,
+    };
+
+    match context(file, v).open(&request, false, &mut Fixed(vec![7; 32])) {
         Ok(_) if want.is_some() => both(Fail("ok", None)),
-        Ok((_, body)) if body != hex(&expected["body"]) => both(Fail("ok", Some("body"))),
-        Ok((device_id, _)) => {
+        Ok(opened) if opened.body() != hex(&expected["body"]) => both(Fail("ok", Some("body"))),
+        Ok(opened) => {
             let want = &expected["device_id"];
             let want = (!want.is_null()).then(|| hex(want));
-            both(same("device_id", device_id.map(|d| d.to_vec()) == want))
+            let device_id = opened.device_id().map(|d| d.to_vec());
+            both(same("device_id", device_id == want))
         }
-        // A positive vector has no `status` and `problem` to compare.
-        Err(e) if want.is_none() => both(same_code(e, want)),
-        Err(e) => (same_code(e, want), encrypted_error(&ctx, e, now, expected)),
+        // A positive vector has no error response to compare.
+        Err(r) if want.is_none() => both(same_code(r.error, want)),
+        Err(r) => (
+            same_code(r.error, want),
+            match &ctx {
+                Some(ctx) => encrypted_error(ctx, &r, expected),
+                None => unencrypted_error(&r, expected),
+            },
+        ),
     }
 }
 
-/// The encrypted error response of 3.8: sealed, opened with the same context and compared.
-fn encrypted_error(ctx: &RequestContext, e: EnvelopeError, now: u64, expected: &Value) -> Outcome {
-    let Some((status, problem)) = e.problem(now) else {
-        return Fail(e.code(), None);
-    };
-    if u64::from(status) != number::<u64>(&expected["status"]) {
-        return Fail(e.code(), Some("status"));
+/// The unencrypted error response of 2.6.1.
+fn unencrypted_error(refusal: &Refusal, expected: &Value) -> Outcome {
+    let (code, r) = (refusal.error.code(), &refusal.response);
+    if u64::from(r.status) != number::<u64>(&expected["status"]) {
+        return Fail(code, Some("status"));
     }
-    let inner = b"application/envelopeq-problem+json";
-    let opened =
-        seal_response(ctx, status, inner, &problem, &mut Fixed(vec![7; 32])).and_then(|body| {
-            let response = Response {
-                status,
-                content_type: Some(b"application/envelopeq-response"),
-                content_encoding: None,
-                envelopeq_content_type: Some(inner),
-                body: &body,
-            };
-            open_response(ctx, &response, body.len())
-        });
-    match opened {
-        Ok(p) if *p == text(&expected["problem"]).as_bytes() => Pass,
-        Ok(_) => Fail(e.code(), Some("problem")),
+    let head_ok =
+        r.content_type == "application/problem+json" && r.envelopeq_content_type.is_none();
+    if !head_ok || r.body != text(&expected["body"]).as_bytes() {
+        return Fail(code, Some("body"));
+    }
+    Pass
+}
+
+/// The encrypted error response of 3.8, opened with the context of the request and compared.
+fn encrypted_error(ctx: &RequestContext, refusal: &Refusal, expected: &Value) -> Outcome {
+    let (code, r) = (refusal.error.code(), &refusal.response);
+    if u64::from(r.status) != number::<u64>(&expected["status"]) {
+        return Fail(code, Some("status"));
+    }
+    let problem_type = Some(&b"application/envelopeq-problem+json"[..]);
+    let inner_ok = r.envelopeq_content_type.as_deref() == problem_type;
+    match open_response(ctx, &received(r), r.body.len()) {
+        Ok(p) if inner_ok && *p == text(&expected["problem"]).as_bytes() => Pass,
+        Ok(_) => Fail(code, Some("problem")),
         Err(e) => Fail(e.code(), None),
     }
 }
@@ -269,8 +275,12 @@ fn conformance() {
     for v in list(&request["vectors"]) {
         let (open, error) = open_request(&request, v);
         results.push(result("request", v, "open", open));
-        if !v["expected"]["problem"].is_null() {
-            results.push(result("request", v, "encrypted_error", error));
+        if !v["expected"]["error"].is_null() {
+            let check = match v["expected"]["problem"].is_null() {
+                true => "unencrypted_error",
+                false => "encrypted_error",
+            };
+            results.push(result("request", v, check, error));
         }
         if !v["seal"].is_null() && v["expected"]["error"].is_null() {
             let outcome = match seal_request(&request, v) {
