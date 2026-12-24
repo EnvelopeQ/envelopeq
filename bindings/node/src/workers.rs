@@ -2,6 +2,7 @@
 //! needs that pool while an open waits for it.
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -72,17 +73,23 @@ impl Workers {
         let mut state = self.lock();
         while let Some(job) = state.waiting.pop_front() {
             drop(state);
-            let done = job();
+            // A panic must not take the place with it. The promise is rejected when the job drops it.
+            let done = catch_unwind(AssertUnwindSafe(job)).ok();
+            let finish = || {
+                if let Some(done) = done {
+                    let _ = catch_unwind(AssertUnwindSafe(done));
+                }
+            };
             state = self.lock();
             state.jobs -= 1;
             if state.waiting.is_empty() {
                 state.threads -= 1;
                 drop(state);
-                done();
+                finish();
                 return;
             }
             drop(state);
-            done();
+            finish();
             state = self.lock();
         }
         state.threads -= 1;

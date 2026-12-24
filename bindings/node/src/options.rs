@@ -80,17 +80,19 @@ pub(crate) fn server(options: Unknown<'_>) -> Result<(ServerContext, Workers)> {
         .unwrap_or_default();
 
     // At most `u32::MAX`, which fits on every supported platform.
-    let limit = |name, min, default: usize| {
-        let expected = format!("an integer from {min} to {}", u32::MAX);
+    let limit = |name, min, max: u32, default: usize| {
+        let expected = format!("an integer from {min} to {max}");
         options
-            .optional(name, &expected, |v| integer(v, min, u32::MAX.into()))
+            .optional(name, &expected, |v| integer(v, min, max.into()))
             .map(|n| n.map_or(default, |n| n as usize))
     };
     let workers = Workers::new(
-        limit("maxConcurrentOpens", 1, 64)?,
-        limit("maxWaitingOpens", 0, 192)?,
+        limit("maxConcurrentOpens", 1, u32::MAX, 64)?,
+        limit("maxWaitingOpens", 0, u32::MAX, 192)?,
     );
-    let timeout = Duration::from_millis(limit("callbackTimeoutMs", 1, 5000)? as u64);
+    // The time is read once, before `deviceKeys` and `insert`. If they could take longer than SKEW,
+    // the entry of the first request could expire before its replay is inserted (spec 3.7.2).
+    let timeout = Duration::from_millis(limit("callbackTimeoutMs", 1, 60_000, 5000)? as u64);
 
     // The functions found here are the ones that are called: no property is read again.
     let unusable =
@@ -307,6 +309,7 @@ pub(crate) fn boolean(value: Unknown<'_>) -> Option<bool> {
 pub(crate) const BYTES: &str = "a Uint8Array, not in shared memory";
 
 /// A `Uint8Array`. Not in a `SharedArrayBuffer`: another thread can write to it while Rust reads.
+/// An own property `buffer` can hide it: this finds a mistake of the application, not an attack.
 pub(crate) fn byte_array(value: Unknown<'_>) -> Option<Uint8Array> {
     let value = of_type(value, ValueType::Object)?;
     let buffer: Unknown = value.coerce_to_object().ok()?.get("buffer").ok()??;

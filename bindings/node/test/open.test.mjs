@@ -52,6 +52,11 @@ async function outcome(server, r = request()) {
 const fails = () => {
   throw new Error(CANARY);
 };
+/** For the callbacks that never answer. The others of the same server have to answer in it. */
+const TIMEOUT = 2000;
+/** Runs `check(name, callback)` for all callbacks at the same time. */
+const each = (callbacks, check) =>
+  Promise.all(Object.entries(callbacks).map(([name, callback]) => check(name, callback)));
 /** Callbacks that do not give an answer of the declared type. */
 const failures = {
   throws: fails,
@@ -120,11 +125,11 @@ test("the content type and the size are checked in the order of the spec", async
 });
 
 test("a replay guard that fails gives E407", async () => {
-  const late = { "answers too late": () => sleep(300, "inserted") };
-  for (const [name, insert] of Object.entries({ ...failures, ...late })) {
-    const server = accepting({ replayGuard: { insert }, callbackTimeoutMs: 100 });
+  const late = { "answers too late": () => sleep(1.5 * TIMEOUT, "inserted") };
+  await each({ ...failures, ...late }, async (name, insert) => {
+    const server = accepting({ replayGuard: { insert }, callbackTimeoutMs: TIMEOUT });
     assert.equal(await outcome(server), "E407", name);
-  }
+  });
   const answers = { inserted: "opened", present: "E403", unavailable: "E407", Inserted: "E407" };
   for (const [answer, code] of Object.entries(answers)) {
     assert.equal(await outcome(accepting({ replayGuard: { insert: () => answer } })), code, answer);
@@ -145,16 +150,16 @@ test("a device key provider that fails gives E404", async () => {
     "another device": other,
     "a getter that throws": Object.defineProperty({ ...good }, "mldsa", { get: fails }),
   });
-  for (const [name, deviceKeys] of Object.entries({ ...failures, ...wrong })) {
+  await each({ ...failures, ...wrong }, async (name, deviceKeys) => {
     let inserted = false;
     const insert = () => {
       inserted = true;
       return "inserted";
     };
-    const server = accepting({ deviceKeys, replayGuard: { insert }, callbackTimeoutMs: 100 });
+    const server = accepting({ deviceKeys, replayGuard: { insert }, callbackTimeoutMs: TIMEOUT });
     assert.equal(await outcome(server), "E404", name);
     assert.ok(!inserted, `${name}: the guard was called`);
-  }
+  });
 });
 
 test("a clock that fails gives E310", async () => {
@@ -167,10 +172,10 @@ test("a clock that fails gives E310", async () => {
     unsafe: 2 ** 53,
     bigint: BigInt(now),
   });
-  for (const [name, clock] of Object.entries({ ...failures, ...wrong })) {
-    const server = accepting({ clock, keys, callbackTimeoutMs: 100 });
+  await each({ ...failures, ...wrong }, async (name, clock) => {
+    const server = accepting({ clock, keys, callbackTimeoutMs: TIMEOUT });
     assert.equal(await outcome(server), "E310", name);
-  }
+  });
   assert.equal(await outcome(accepting({ clock: async () => now })), "opened");
   // The system clock: the key is accepted, and the envelope is not from now.
   assert.equal(await outcome(accepting({ clock: undefined, keys })), "E402");

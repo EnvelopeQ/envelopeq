@@ -24,16 +24,26 @@ const length = req.headers["content-length"];
 const refusal = server.checkHead(contentType, length === undefined ? undefined : Number(length));
 if (refusal) return send(refusal.response); // refusal.code is for your log
 
-const { opened, refused } = await server.open({
-  method: req.method,
-  target: req.url,
-  contentType,
-  envelopeqContentType: req.headers["envelopeq-content-type"],
-  body, // a Buffer of at most server.maxEnvelopeSize bytes: stop reading above it
-});
+let result;
+try {
+  result = await server.open({
+    method: req.method,
+    target: req.url,
+    contentType,
+    envelopeqContentType: req.headers["envelopeq-content-type"],
+    body, // a Buffer of at most server.maxEnvelopeSize bytes: stop reading above it
+  });
+} catch (error) {
+  return sendEmpty(error.code === "ERR_SERVER_BUSY" ? 503 : 500); // a status without a body
+}
+const { opened, refused } = result;
 if (refused) return send(refused.response);
-const answer = await handle(opened.body, opened.deviceId);
-send(opened.seal(200, "application/json", answer));
+try {
+  const answer = await handle(opened.body, opened.deviceId);
+  send(opened.seal(200, "application/json", answer));
+} finally {
+  opened.dispose(); // also if handle() throws; does nothing after seal()
+}
 ```
 
 Options:
@@ -43,9 +53,10 @@ Options:
 - Signed requests are the default. Without `deviceKeys` the server starts only with
   `deviceSignatures: "optional"`.
 - The constructor copies the private keys. Your `privateKey` buffer stays yours: overwrite it with
-  `fill(0)` afterwards. `server.dispose()` ends a server whose keys are retired: the addon
-  overwrites its copy as soon as the opens that are running have ended. Without it, that waits for
-  the garbage collector, and for good if a callback refers to the server.
+  `fill(0)` afterwards, because the server keeps the options object alive.
+- `server.dispose()` ends a server whose keys are retired: the addon overwrites its copy as soon as
+  the opens that are running have ended. Without it, that waits for the garbage collector, and for
+  good if a callback refers to the server.
 - A `policy` with an unknown field is refused, so a misspelled limit does not become the default.
   Other misspelled options are ignored, because callbacks can use more fields through `this`. Set
   `deviceSignatures: "required"` explicitly if you want to see it in the code.
@@ -61,13 +72,15 @@ Requests:
 - `open` runs on threads of the addon and does not block the event loop. The callbacks run on the
   JavaScript thread, as methods of the object they were given on. The constructor reads them once.
 - A callback that throws, rejects, gives a wrong value or does not answer within
-  `callbackTimeoutMs` (5000) refuses the request: E407 for `replayGuard`, E404 for `deviceKeys`,
-  E310 for `clock`. Its error is dropped, so log it in the callback.
+  `callbackTimeoutMs` (5000, at most 60000) refuses the request: E407 for `replayGuard`, E404 for
+  `deviceKeys`, E310 for `clock`. Its error is dropped, so log it in the callback.
 - At most `maxConcurrentOpens` (64) requests are opened at the same time, and `maxWaitingOpens` (192)
-  wait. That is up to 256 envelopes of 1 MiB in memory. Above it, `open` rejects at once with the
-  `code` `"ERR_SERVER_BUSY"`. The request was not looked at and is not in the replay guard: answer
-  with a plain 503 without a body, not with `application/problem+json`. Answer any other rejection
-  with a 500.
+  wait. That is up to 256 envelopes of 1 MiB in memory. A call over both limits rejects at once with
+  the `code` `"ERR_SERVER_BUSY"`. The request was not looked at and is not in the replay guard:
+  answer with a plain 503 without a body, not with `application/problem+json`. Answer any other
+  rejection with a 500.
+- Requests that are already opened do not count for these limits: limit how many your handlers work
+  on at the same time.
 - End every opened request with `seal` or `dispose`. Both overwrite the plaintext in the addon. The
   first read of `opened.body` makes a copy that is yours: overwrite it with `fill(0)` when you are
   done, and never log it.

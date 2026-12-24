@@ -25,7 +25,7 @@ export interface EnvelopeServerOptions {
   policy?: ServerPolicy
   /** The time in Unix seconds. Default: the system clock. If it fails, the request is E310. */
   clock?: () => number | Promise<number>
-  /** How long one call of a callback may take, in milliseconds, at least 1. Default: 5000. */
+  /** How long one call of a callback may take, in milliseconds, 1 to 60000. Default: 5000. */
   callbackTimeoutMs?: number
   /** How many requests are opened at the same time, at least 1. Default: 64. */
   maxConcurrentOpens?: number
@@ -63,6 +63,8 @@ export interface ReplayGuard {
   /**
    * Records `requestId` for `service` until `expiresAt` (Unix seconds), as one atomic operation.
    * `partition` is the 16-byte device ID, or `"unsigned"`. If it fails, the request is E407.
+   *
+   * Answer `"unavailable"` if `expiresAt` has already passed: an earlier entry may be gone.
    */
   insert(
     service: Uint8Array,
