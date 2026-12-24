@@ -4,6 +4,7 @@ import dev.envelopeq.demobank.api.Account
 import dev.envelopeq.demobank.scenarios.Scenario
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -132,6 +133,64 @@ class ViewModelsTest {
             mapOf(Scenario.ACCOUNTS to "ok", Scenario.CANARY to "error no canary"),
             vm.outcomes.value,
         )
+    }
+
+    /** A bank whose HTTP calls wait until the scheduler is advanced, to look at a call in flight. */
+    private fun pausedBank() =
+        DemoBank(server.url("/").toString(), pin = "1234", io = StandardTestDispatcher(dispatcher.scheduler))
+
+    @Test
+    fun aSecondTapDuringAPaymentSendsNothing() {
+        repeat(2) { server.enqueue(json(201, """{"paymentId":"pay-1","status":"accepted"}""")) }
+        val vm = PayViewModel(pausedBank())
+
+        repeat(2) { vm.pay(toIban = "DE89370400440532013000", amount = "1250", reference = "rent") }
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("ok", vm.outcome.value)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun aNewCallReplacesTheOldOutcomeAtOnce() {
+        server.enqueue(json(200, """{"verified":true}"""))
+        server.enqueue(json(200, """{"verified":false}"""))
+        val vm = PinViewModel(pausedBank())
+        vm.verify("1234")
+        dispatcher.scheduler.advanceUntilIdle()
+
+        vm.verify("0000")
+
+        assertEquals("running", vm.outcome.value)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("ok verified=false", vm.outcome.value)
+    }
+
+    @Test
+    fun accountsIgnoresASecondTapWhileLoading() {
+        repeat(2) { server.enqueue(json(200, """{"accounts":[]}""")) }
+        val vm = AccountsViewModel(pausedBank())
+
+        repeat(2) { vm.load() }
+
+        assertEquals("running", vm.state.value.outcome)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("ok", vm.state.value.outcome)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun scenariosRunOneAtATime() {
+        repeat(2) { server.enqueue(json(200, """{"accounts":[]}""")) }
+        val vm = ScenariosViewModel(pausedBank())
+
+        vm.run(Scenario.ACCOUNTS, canary = "")
+        vm.run(Scenario.PIN, canary = "")
+
+        assertEquals(mapOf(Scenario.ACCOUNTS to "running"), vm.outcomes.value)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(mapOf(Scenario.ACCOUNTS to "ok"), vm.outcomes.value)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

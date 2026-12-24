@@ -5,14 +5,16 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 
 /**
  * Entry point. The base URL defaults to the testbed gateway as seen from the emulator.
- * Intent extras `baseUrl` and `pin` override the defaults (used by T3.6). Only outcome lines
- * are logged, never a body, the PIN or a canary.
+ * Intent extras `baseUrl` and `pin` override the defaults, and `canary` fills the canary field (used
+ * by T3.6). Only outcome lines are logged, never a body, the PIN or a canary.
  */
 public class MainActivity : ComponentActivity() {
     private val holder: BankHolder by viewModels()
@@ -24,9 +26,10 @@ public class MainActivity : ComponentActivity() {
             holder.bank ?: DemoBank(
                 baseUrl = intent.getStringExtra("baseUrl") ?: DEFAULT_BASE_URL,
                 pin = intent.getStringExtra("pin") ?: DEMO_PIN,
+                canary = intent.getStringExtra("canary").orEmpty(),
                 log = { Log.i(TAG, it) },
             ).also { holder.bank = it }
-        setContent { MaterialTheme { Surface { DemoBankApp(bank) } } }
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { DemoBankApp(bank) } } }
     }
 
     private companion object {

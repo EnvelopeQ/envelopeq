@@ -13,6 +13,7 @@ import dev.envelopeq.demobank.scenarios.outcome
 import dev.envelopeq.demobank.scenarios.pinOutcome
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,13 +25,18 @@ import okhttp3.OkHttpClient
 /** Outcome shown when [DemoBank.baseUrl] is not an http(s) URL. */
 internal const val INVALID_BASE_URL = "error invalid base URL"
 
+/** Outcome shown while a call is in flight. Taps are ignored until it ends. */
+internal const val RUNNING = "running"
+
 /**
  * App-wide state shared by the screens: the editable [baseUrl] and one [OkHttpClient]
- * (T3.3 adds the EnvelopeQ interceptor to it). [pin] is the synthetic demo PIN for the PIN scenario.
+ * (T3.3 adds the EnvelopeQ interceptor to it). [pin] is the synthetic demo PIN for the PIN scenario,
+ * [canary] the initial text of the canary field.
  */
 public class DemoBank(
     baseUrl: String,
     internal val pin: String,
+    internal val canary: String = "",
     private val log: OutcomeLog = OutcomeLog {},
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val client: OkHttpClient = OkHttpClient(),
@@ -59,34 +65,43 @@ public class AccountsViewModel(
     private val bank: DemoBank,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(AccountsState())
+    private var job: Job? = null
 
     /** The current screen state. */
     public val state: StateFlow<AccountsState> = mutable.asStateFlow()
 
-    /** Reloads the accounts. */
+    /** Reloads the accounts, unless a load is running. */
     public fun load() {
-        viewModelScope.launch {
-            val result = bank.api()?.accounts()
-            mutable.value =
-                when (result) {
-                    null -> AccountsState(outcome = INVALID_BASE_URL)
-                    is ApiResult.Success -> AccountsState(result.value, outcome(result))
-                    else -> AccountsState(outcome = outcome(result))
-                }
-        }
+        if (job?.isActive == true) return
+        mutable.value = AccountsState(outcome = RUNNING)
+        job =
+            viewModelScope.launch {
+                val result = bank.api()?.accounts()
+                mutable.value =
+                    when (result) {
+                        null -> AccountsState(outcome = INVALID_BASE_URL)
+                        is ApiResult.Success -> AccountsState(result.value, outcome(result))
+                        else -> AccountsState(outcome = outcome(result))
+                    }
+            }
     }
 }
 
 /** Base for a screen that runs one call and shows its outcome line. */
 public abstract class OutcomeViewModel : ViewModel() {
+    private var job: Job? = null
+
     /** Outcome of the last call, null before the first. */
     protected val mutableOutcome: MutableStateFlow<String?> = MutableStateFlow(null)
 
     /** The outcome line shown on screen. */
     public val outcome: StateFlow<String?> = mutableOutcome.asStateFlow()
 
+    /** Runs [call] and shows the outcome it returns. Does nothing while an earlier call is running. */
     protected fun launchCall(call: suspend () -> String) {
-        viewModelScope.launch { mutableOutcome.value = call() }
+        if (job?.isActive == true) return
+        mutableOutcome.value = RUNNING
+        job = viewModelScope.launch { mutableOutcome.value = call() }
     }
 }
 
@@ -125,18 +140,25 @@ public class ScenariosViewModel(
     private val bank: DemoBank,
 ) : ViewModel() {
     private val mutable = MutableStateFlow<Map<Scenario, String>>(emptyMap())
+    private var job: Job? = null
 
     /** Last outcome per scenario. */
     public val outcomes: StateFlow<Map<Scenario, String>> = mutable.asStateFlow()
 
-    /** Runs [scenario]; [canary] is the reference for [Scenario.CANARY]. */
+    /**
+     * Runs [scenario]; [canary] is the reference for [Scenario.CANARY]. One scenario runs at a time:
+     * this does nothing while another is running.
+     */
     public fun run(
         scenario: Scenario,
         canary: String,
     ) {
-        viewModelScope.launch {
-            val outcome = bank.scenarios()?.run(scenario, canary) ?: INVALID_BASE_URL
-            mutable.update { it + (scenario to outcome) }
-        }
+        if (job?.isActive == true) return
+        mutable.update { it + (scenario to RUNNING) }
+        job =
+            viewModelScope.launch {
+                val outcome = bank.scenarios()?.run(scenario, canary) ?: INVALID_BASE_URL
+                mutable.update { it + (scenario to outcome) }
+            }
     }
 }

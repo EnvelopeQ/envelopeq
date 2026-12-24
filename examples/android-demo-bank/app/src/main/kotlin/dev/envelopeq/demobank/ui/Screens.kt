@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,6 +38,7 @@ private val TABS = listOf("Accounts", "Pay", "PIN", "Scenarios")
 public fun DemoBankApp(bank: DemoBank) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val baseUrl by bank.baseUrl.collectAsState()
+    val tabStates = rememberSaveableStateHolder()
     Column(
         // Target SDK 35 draws edge to edge, so keep clear of the system bars and the keyboard.
         Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -52,11 +54,14 @@ public fun DemoBankApp(bank: DemoBank) {
         TabRow(selectedTabIndex = tab) {
             TABS.forEachIndexed { i, title -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) }) }
         }
-        when (tab) {
-            0 -> AccountsScreen(viewModel { AccountsViewModel(bank) })
-            1 -> PayScreen(viewModel { PayViewModel(bank) })
-            2 -> PinScreen(viewModel { PinViewModel(bank) })
-            else -> ScenariosScreen(viewModel { ScenariosViewModel(bank) })
+        // Keeps the fields of a tab while another one is shown.
+        tabStates.SaveableStateProvider(tab) {
+            when (tab) {
+                0 -> AccountsScreen(viewModel { AccountsViewModel(bank) })
+                1 -> PayScreen(viewModel { PayViewModel(bank) })
+                2 -> PinScreen(viewModel { PinViewModel(bank) })
+                else -> ScenariosScreen(viewModel { ScenariosViewModel(bank) }, bank.canary)
+            }
         }
     }
 }
@@ -99,9 +104,12 @@ private fun PinScreen(vm: PinViewModel) {
 }
 
 @Composable
-private fun ScenariosScreen(vm: ScenariosViewModel) {
+private fun ScenariosScreen(
+    vm: ScenariosViewModel,
+    initialCanary: String,
+) {
     val outcomes by vm.outcomes.collectAsState()
-    var canary by rememberSaveable { mutableStateOf("") }
+    var canary by rememberSaveable { mutableStateOf(initialCanary) }
     Field("Canary (for the canary scenario)", canary) { canary = it }
     Scenario.entries.forEach { scenario ->
         Button(onClick = { vm.run(scenario, canary) }) { Text(scenario.name.lowercase()) }
