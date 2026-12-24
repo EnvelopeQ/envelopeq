@@ -102,6 +102,13 @@ jobs:
       npm run build &&
       npm test &&
       npm run lint
+  gocheck:
+    paths: [tools/gocheck/**, test-vectors/**]
+    run: >-
+      test -z "$(gofmt -l tools/gocheck)" &&
+      go -C tools/gocheck vet ./... &&
+      npm ci --prefix scripts &&
+      scripts/conformance gocheck
 
 features:
   - id: F00-repo
@@ -170,6 +177,14 @@ features:
     tests:
       - "cargo clippy --locked -p envelopeq-ffi --features bindgen --all-targets -- -D warnings"
       - "cargo test --locked --workspace"
+
+  - id: F14-gocheck
+    description: Independent Go implementation that checks the vectors, a test tool - request seal done, the rest pending (T2.8)
+    depends_on: [F11-vectors]
+    paths:
+      - "tools/gocheck/**"
+    tests:
+      - "npm ci --prefix scripts && scripts/conformance gocheck"
 
   - id: F21-okhttp
     description: OkHttp integration for Android - sealing interceptor and manifest cache, no binding yet (T3.3)
