@@ -9,9 +9,10 @@ Thanks for helping. EnvelopeQ is security software, so the process is strict.
    `scripts/affected --run`: it runs the CI jobs your change touches (needs bash 4.4+, git and
    [yq](https://github.com/mikefarah/yq) v4; the `rust` job also needs Node 24+ with npm, for
    `scripts/conformance rust`; the `repo` job, selected by any change to `scripts/`,
-   `impact-map.yml` or the workflows, needs Node 24+ with npm and shellcheck; the `kotlin` job,
-   selected by any change to `core/` or `ffi/`, needs JDK 17, the Android SDK and NDK, and
-   cargo-ndk, see [bindings/kotlin](bindings/kotlin/README.md)).
+   `impact-map.yml` or the workflows, needs Node 24+ with npm and shellcheck; the `gocheck`
+   job, selected by the same changes and by `tools/gocheck/` and `test-vectors/`, needs
+   Go 1.27+ and Node 24+ with npm; the `kotlin` job, selected by any change to
+   `core/` or `ffi/`, needs JDK 17, the Android SDK and NDK, and cargo-ndk, see [bindings/kotlin](bindings/kotlin/README.md)).
 4. **Commit** with [Conventional Commits](https://www.conventionalcommits.org/) and a scope,
    e.g. `fix(node): reject oversized body`. Sign your commits.
 5. **Open a pull request** using the template. Keep it small (about 400 changed lines).

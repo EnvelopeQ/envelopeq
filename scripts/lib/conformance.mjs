@@ -30,6 +30,20 @@ export const LANGUAGES = {
       { issue: 82, group: "response", check: "open", count: 25 }, // 2.6.2 and 3.8 on the client
     ],
   },
+  // Not a binding: an independent implementation that checks the vectors (tools/gocheck).
+  gocheck: {
+    // -count=1: the go test cache does not see a change in test-vectors/.
+    command: ["go", "-C", "tools/gocheck", "test", "-count=1", "./..."],
+    leftOut: [],
+    pending: [
+      { issue: 19, group: "request", check: "open", count: 43 },
+      { issue: 19, group: "request", check: "encrypted_error", count: 20 },
+      { issue: 19, group: "request", check: "unencrypted_error", count: 17 },
+      { issue: 19, group: "response", check: "open", count: 39 },
+      { issue: 19, group: "response", check: "seal", count: 23 },
+      { issue: 19, group: "manifest", check: "verify", count: 38 },
+    ],
+  },
 };
 
 const always = () => true;

@@ -218,9 +218,27 @@ jobs:
           npm run build -- --target x86_64-apple-darwin
           file envelopeq.darwin-x64.node | tee /dev/stderr | grep -q 'Mach-O 64-bit .*x86_64'
 
+  gocheck:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'gocheck')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/gocheck/go.mod
+          cache: false # no dependencies
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24 # scripts/package.json engines
+      - run: scripts/affected --run gocheck
+
   ci-ok:
     if: always()
-    needs: [changes, rust, repo, testbed, android, okhttp, kotlin, node]
+    needs: [changes, rust, repo, testbed, android, okhttp, kotlin, node, gocheck]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

@@ -31,6 +31,7 @@ examples/, testbed/      demo and test apps, test servers, gateway
 | `integrations/` | HTTP client and server integrations on top of the bindings |
 | `examples/` | Small usage examples, built in CI |
 | `testbed/` | End-to-end test servers, client apps and gateway (Docker) |
+| `tools/` | The vector generator, and an independent Go implementation that checks the vectors |
 | `docs/` | Conventions and architecture decision records |
 | `scripts/`, `impact-map.yml` | Repository tooling; the map of features to paths, checked by `scripts/impact-check`; `scripts/conformance` runs the test vectors ([docs](docs/conformance.md)) |
 

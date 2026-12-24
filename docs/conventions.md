@@ -32,8 +32,10 @@ Anything a tool can check is checked in CI, not in review.
   approved by both maintainers. Besides `spec/` and `test-vectors/`, a spec PR may change
   only the ADR in `docs/adr/`, `impact-map.yml`, the reference implementation (`core/`) and
   the vector generator (location decided in T1.5, #11) when the spec change needs it, and
-  `ffi/` only as far as needed to keep it compiling. Bindings and integrations never change
-  in a spec PR. A vector is never changed to make a test pass.
+  `ffi/` only as far as needed to keep it compiling. It may also update the cross-check in
+  `tools/gocheck/` and its entry in `scripts/lib/conformance.mjs` when the spec change needs
+  it; that Go code is written from the new spec text, never bent to match a vector. Bindings
+  and integrations never change in a spec PR. A vector is never changed to make a test pass.
 
 ## Per language
 
@@ -50,7 +52,9 @@ Anything a tool can check is checked in CI, not in review.
 Open question: how the Go binding reaches the core (cgo over `ffi/`, or the core compiled
 to WASM and run with a pure-Go runtime such as wazero) is decided by an ADR before the Go
 binding task (T4.6). The independent Go implementation used to cross-check vectors (T2.8)
-is a test tool, not the shipped binding, and stays pure Go.
+is a test tool, not the shipped binding, and stays pure Go. Two rules differ for it: its
+primitives come from the Go standard library, because a check on libcrux cannot use libcrux,
+and it is checked with `gofmt` and `go vet` only, until T4.6 adds `golangci-lint`.
 
 ## Shared names
 
