@@ -7,7 +7,7 @@ use envelopeq_core::{
     Clock, DeviceKeyProvider, DeviceKeys, DeviceSignatures, Insert, Partition, Policy, ReplayGuard,
     ServerConfig, ServerContext, ServerKey, ServerKeys, Suite,
 };
-use napi::bindgen_prelude::{JsObjectValue, JsValue, Object, Uint8Array, Unknown};
+use napi::bindgen_prelude::{FromNapiValue, JsObjectValue, JsValue, Object, Uint8Array, Unknown};
 use napi::{Env, Error, Status, ValueType};
 use zeroize::Zeroizing;
 
@@ -43,10 +43,11 @@ pub(crate) fn server_context(options: Unknown<'_>) -> Result<ServerContext> {
     let options = Fields::new(options, "options", "")?;
 
     let service = options.required("service", "a string", text)?;
-    let mut keys = Vec::new();
-    for (name, key) in options.required_list("keys")? {
-        keys.push(server_key(&Fields::new(key, &name, &format!("{name}."))?)?);
-    }
+    let keys = options
+        .list("keys", |name, key| {
+            server_key(&Fields::new(key, name, &format!("{name}."))?)
+        })?
+        .ok_or_else(|| Fault::wrong_type("keys", "an array"))?;
     let keys = ServerKeys::new(service.as_bytes(), keys).map_err(|_| {
         Fault::Config(
             "service must have 1 to 255 bytes, and every keyId must be unique and the one of \
@@ -121,11 +122,11 @@ impl Clock for NotCalled {
 
 fn server_key(key: &Fields<'_>) -> Result<ServerKey> {
     let suite = key.required("suite", SUITE, suite)?;
-    let public_key = key.bytes("publicKey", "a Uint8Array", |b| Some(b.to_vec()))?;
-    let private_key = key.bytes("privateKey", "a Uint8Array", |b| {
+    let public_key = key.bytes("publicKey", suite.npk(), |b| Some(b.to_vec()))?;
+    let private_key = key.bytes("privateKey", suite.nsk(), |b| {
         Some(Zeroizing::new(b.to_vec()))
     })?;
-    let key_id = key.bytes("keyId", "a Uint8Array of 16 bytes", |b| b.try_into().ok())?;
+    let key_id = key.bytes("keyId", 16, |b| b.try_into().ok())?;
     let accept_until = key.required("acceptUntil", "a time in Unix seconds", |v| {
         integer(v, 0, MAX_SAFE_INTEGER)
     })?;
@@ -138,14 +139,24 @@ fn server_key(key: &Fields<'_>) -> Result<ServerKey> {
 }
 
 fn server_policy(policy: &Fields<'_>) -> Result<Policy> {
+    // A misspelled limit must not silently become the default. The other objects may have more
+    // fields: callbacks can use them through `this`.
+    let known = ["suites", "minVersion", "maxEnvelopeSize", "maxLifetime"];
+    let names =
+        Object::keys(&policy.object).map_err(|_| Fault::Type("policy cannot be read".into()))?;
+    if !names.iter().all(|name| known.contains(&name.as_str())) {
+        return Err(Fault::Type(format!(
+            "policy has an unknown field; the fields are {}",
+            known.join(", ")
+        )));
+    }
+
     let floor = Policy::FLOOR;
-    let suites = match policy.list("suites")? {
-        None => floor.suites().to_vec(),
-        Some(list) => list
-            .into_iter()
-            .map(|(name, v)| suite(v).ok_or_else(|| Fault::wrong_type(&name, SUITE)))
-            .collect::<Result<_>>()?,
-    };
+    let suites = policy
+        .list("suites", |name, v| {
+            suite(v).ok_or_else(|| Fault::wrong_type(name, SUITE))
+        })?
+        .unwrap_or_else(|| floor.suites().to_vec());
     let number = |name, default: u32, max: u32| {
         let expected = format!("an integer from 0 to {max}");
         policy
@@ -188,7 +199,9 @@ struct Fields<'a> {
 
 impl<'a> Fields<'a> {
     fn new(value: Unknown<'a>, name: &str, prefix: &str) -> Result<Self> {
-        let object = of_type(value, ValueType::Object).and_then(|v| v.coerce_to_object().ok());
+        let object = of_type(value, ValueType::Object)
+            .filter(|v| matches!(v.is_array(), Ok(false)))
+            .and_then(|v| v.coerce_to_object().ok());
         Ok(Self {
             object: object.ok_or_else(|| Fault::wrong_type(name, "an object"))?,
             name: name.into(),
@@ -228,20 +241,32 @@ impl<'a> Fields<'a> {
             .ok_or_else(|| Fault::wrong_type(&self.path(field), expected))
     }
 
+    /// A `Uint8Array` of `len` bytes, checked before `convert` copies it.
     fn bytes<T>(
         &self,
         field: &str,
-        expected: &str,
+        len: usize,
         convert: impl FnOnce(&[u8]) -> Option<T>,
     ) -> Result<T> {
-        let bytes: Option<Uint8Array> = self.object.get(field).ok().flatten();
-        bytes
-            .and_then(|b| convert(&b))
-            .ok_or_else(|| Fault::wrong_type(&self.path(field), expected))
+        let expected = format!("a Uint8Array of {len} bytes, not in shared memory");
+        self.required(field, &expected, |v| {
+            // Another thread can write to a SharedArrayBuffer while Rust reads it.
+            let buffer: Unknown = v.coerce_to_object().ok()?.get("buffer").ok()??;
+            if !buffer.is_arraybuffer().ok()? {
+                return None;
+            }
+            let bytes = Uint8Array::from_unknown(v).ok()?;
+            (bytes.len() == len).then(|| convert(&bytes)).flatten()
+        })
     }
 
-    /// The elements of an array, each with its name for messages.
-    fn list(&self, field: &str) -> Result<Option<Vec<(String, Unknown<'a>)>>> {
+    /// The elements of an array through `convert`, which also gets the name for messages. Stops
+    /// at the first error, so a wrong array is not read to its end.
+    fn list<T>(
+        &self,
+        field: &str,
+        convert: impl Fn(&str, Unknown<'a>) -> Result<T>,
+    ) -> Result<Option<Vec<T>>> {
         let Some(array) = self.optional(field, "an array", array)? else {
             return Ok(None);
         };
@@ -249,17 +274,10 @@ impl<'a> Fields<'a> {
         let unreadable = |_| Fault::Type(format!("{path} cannot be read"));
         let mut items = Vec::new();
         for i in 0..array.get_array_length().map_err(unreadable)? {
-            items.push((
-                format!("{path}[{i}]"),
-                array.get_element(i).map_err(unreadable)?,
-            ));
+            let item = array.get_element(i).map_err(unreadable)?;
+            items.push(convert(&format!("{path}[{i}]"), item)?);
         }
         Ok(Some(items))
-    }
-
-    fn required_list(&self, field: &str) -> Result<Vec<(String, Unknown<'a>)>> {
-        self.list(field)?
-            .ok_or_else(|| Fault::wrong_type(&self.path(field), "an array"))
     }
 }
 

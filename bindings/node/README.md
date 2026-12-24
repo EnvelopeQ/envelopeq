@@ -29,6 +29,11 @@ if (refusal) send(refusal.response); // refusal.code is for your log
   `deviceSignatures: "optional"`.
 - The constructor copies the private keys, and the core overwrites its copy when the server is
   garbage collected. Your `privateKey` buffer stays yours: overwrite it with `fill(0)` afterwards.
+- A `policy` with an unknown field is refused, so a misspelled limit does not become the default.
+- Byte arrays in shared memory (`SharedArrayBuffer`) are refused.
+- The generated loader obeys environment variables such as `NAPI_RS_NATIVE_LIBRARY_PATH`, which
+  names another addon to load. That addon gets your private keys, so let nobody you do not trust
+  set the environment of the process.
 - Header values are strings with one character per byte, as Node gives them. Another string is a
   `TypeError`.
 

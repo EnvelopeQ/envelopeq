@@ -1,7 +1,7 @@
 //! The `EnvelopeServer` class and the values it returns.
 
 use envelopeq_core::{ServerContext, ServerResponse};
-use napi::bindgen_prelude::{Either, Uint8Array, Undefined, Unknown};
+use napi::bindgen_prelude::{Either, JsObjectValue, This, Uint8Array, Undefined, Unknown};
 use napi::{Env, Result, ValueType};
 use napi_derive::napi;
 
@@ -21,7 +21,12 @@ impl EnvelopeServer {
     /// Throws a `TypeError` for an option of the wrong type, and an `Error` for options that the
     /// server must not start with. The message names the option and never contains its value.
     #[napi(constructor, ts_args_type = "options: EnvelopeServerOptions")]
-    pub fn new(env: &Env, options: Unknown<'_>) -> Result<Self> {
+    pub fn new(env: &Env, this: This<'_>, options: Unknown<'_>) -> Result<Self> {
+        // Without `new`, napi-rs would attach the server and its keys to the receiver, such as
+        // `globalThis`. Only an object made by `new` inherits the methods.
+        if !this.has_named_property("checkHead")? {
+            return Err(Fault::Type("EnvelopeServer must be called with new".into()).throw(env));
+        }
         match server_context(options) {
             Ok(context) => Ok(Self { context }),
             Err(fault) => Err(fault.throw(env)),

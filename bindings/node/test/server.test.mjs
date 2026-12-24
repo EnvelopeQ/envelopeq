@@ -75,6 +75,13 @@ test("a guard that is a class instance is accepted", () => {
   assert.ok(new EnvelopeServer(options({ replayGuard: new Guard() })));
 });
 
+test("a call without new is refused and leaves the receiver alone", () => {
+  assert.throws(() => EnvelopeServer(options()), { name: "TypeError", message: /new/ });
+  assert.throws(() => EnvelopeServer.call({}, options()), { name: "TypeError", message: /new/ });
+  class Sub extends EnvelopeServer {}
+  assert.equal(new Sub(options()).checkHead(REQUEST_TYPE), undefined);
+});
+
 test("deviceKeys may be missing only if signatures are optional", () => {
   refuses("deviceKeys", Error, options({ deviceKeys: undefined }));
   refuses("deviceKeys", Error, options({ deviceKeys: undefined, deviceSignatures: "required" }));
@@ -86,7 +93,7 @@ test("an option of the wrong type is a TypeError", () => {
   const cases = {
     service: [undefined, null, 1, bytes("00"), { [CANARY]: CANARY }, "\ud800"],
     keys: [undefined, null, CANARY, {}, { length: 1 }],
-    policy: [null, CANARY, 1],
+    policy: [null, CANARY, 1, []],
     deviceSignatures: [null, CANARY, true, "Optional"],
     replayGuard: [undefined, null, CANARY, {}, { insert: CANARY }],
     deviceKeys: [null, CANARY, {}],
@@ -104,10 +111,12 @@ test("a key field of the wrong type is a TypeError that names the key", () => {
   refuses("keys[0]", TypeError, options({ keys: [CANARY] }));
   refuses("keys[1]", TypeError, options({ keys: [key(), null] }));
   const buffer = bytes(vectors.server.keys[0].private_key);
+  // Another thread could write to it while it is copied.
+  const shared = new Uint8Array(new SharedArrayBuffer(32));
   const cases = {
     suite: [undefined, CANARY, 1],
     publicKey: [undefined, CANARY, [1, 2]],
-    privateKey: [undefined, CANARY, Array.from(buffer), buffer.buffer, new Uint16Array(16)],
+    privateKey: [undefined, CANARY, Array.from(buffer), buffer.buffer, new Uint16Array(16), shared],
     keyId: [undefined, CANARY, new Uint8Array(15), new Uint8Array(17)],
     acceptUntil: [undefined, null, CANARY, 1.5, -1, Number.NaN, Infinity, 2 ** 53, 1n],
   };
@@ -128,6 +137,24 @@ test("keys that the core refuses throw", () => {
   refuses("service", Error, options({ service: `${CANARY}.example` }));
   refuses("service", Error, options({ service: "", keys: [] }));
   refuses("service", Error, options({ service: "a".repeat(256), keys: [] }));
+});
+
+test("a long array stops at its first wrong element", () => {
+  // Reading all of a very long one first would exhaust the memory.
+  const keys = [CANARY, CANARY];
+  let read = false;
+  Object.defineProperty(keys, 1, {
+    get() {
+      read = true;
+    },
+  });
+  refuses("keys[0]", TypeError, options({ keys }));
+  assert.ok(!read);
+});
+
+test("a misspelled policy field is refused, not replaced by the default", () => {
+  refuses("policy", TypeError, options({ policy: { maxLifeTime: 60 } }));
+  refuses("policy", TypeError, options({ policy: { [CANARY]: 1 } }));
 });
 
 test("a policy outside the floor throws", () => {
