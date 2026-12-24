@@ -178,6 +178,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        node: [24]
+        include:
+          # The oldest supported version, on one system.
+          - os: ubuntu-24.04
+            node: 22
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -223,8 +228,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
       - run: scripts/affected --run node
+        if: matrix.node == 24
+      # scripts/ needs Node 24.
+      - name: build and test on Node 22
+        if: matrix.node == 22
+        working-directory: bindings/node
+        run: |
+          npm ci
+          npm run build
+          npm test
       # The Intel prebuild is cross-built here and not run.
       - name: cross-build x86_64-apple-darwin
         if: matrix.os == 'macos-15'

@@ -25,7 +25,7 @@ export interface EnvelopeServerOptions {
   policy?: ServerPolicy
   /** The time in Unix seconds. Default: the system clock. If it fails, the request is E310. */
   clock?: () => number | Promise<number>
-  /** How long one call of a callback may take, in milliseconds, at least 1. Default: 5000. */
+  /** How long one call of a callback may take, in milliseconds, 1 to 10000. Default: 5000. */
   callbackTimeoutMs?: number
   /** How many requests are opened at the same time, at least 1. Default: 64. */
   maxConcurrentOpens?: number
@@ -63,6 +63,10 @@ export interface ReplayGuard {
   /**
    * Records `requestId` for `service` until `expiresAt` (Unix seconds), as one atomic operation.
    * `partition` is the 16-byte device ID, or `"unsigned"`. If it fails, the request is E407.
+   *
+   * The guard must compare `expiresAt` with its own clock, in the same atomic operation, and answer
+   * `"unavailable"` if it has passed. The earlier entry of a replay may be gone by then, so
+   * `"inserted"` would let the request run twice.
    */
   insert(
     service: Uint8Array,
@@ -83,6 +87,29 @@ export interface DeviceKeys {
   mldsa: Uint8Array
 }
 
+/**
+ * A received request, for `open`. Header values and `target` are strings with one character per
+ * byte, as Node gives them. Leave out a header that is absent.
+ */
+export interface EnvelopeRequest {
+  method: string
+  /** The request target as received, such as `req.url` before any router changed it. */
+  target: string
+  /** The `Content-Type` header value. */
+  contentType?: string | undefined
+  /** The `EnvelopeQ-Content-Type` header value. */
+  envelopeqContentType?: string | undefined
+  /** The body after transfer decoding. */
+  body: Uint8Array
+  /** Refuses an unsigned request to this route. `false` does not weaken `deviceSignatures`. */
+  requireSignature?: boolean | undefined
+}
+
+/** The result of `open`: the request, or why the server does not accept it. */
+export type OpenResult =
+  | { opened: Opened; refused?: undefined }
+  | { refused: Refusal; opened?: undefined }
+
 
 /**
  * Which binding artifact the generated loader actually loaded: `'native'` for
@@ -95,8 +122,7 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
 /**
  * The server side of one service: the checks of spec 1.3.5 and 3.5.
  *
- * `open` is not here yet. The head check alone protects nothing: do not accept a request
- * because it passed.
+ * Call `checkHead` before the body is read, then `open`. The head check alone protects nothing.
  */
 export declare class EnvelopeServer {
   /**
@@ -114,6 +140,47 @@ export declare class EnvelopeServer {
    * When a body passes `maxEnvelopeSize`, call this again with the number of bytes read.
    */
   checkHead(contentType?: string, contentLength?: number): Refusal | undefined
+  /**
+   * Opens a request: every check of spec 1.3.5 and 3.5. Only a request that passed all of them,
+   * and is now in the replay guard, is `opened`. For a `refused` one, send its response.
+   *
+   * The promise is rejected with the `code` `"ERR_SERVER_BUSY"` if too many requests are being
+   * opened: the request was not looked at, so answer with a plain 503. Any other rejection is a
+   * 500. A `request` of the wrong type throws a `TypeError` at once.
+   */
+  open(request: EnvelopeRequest): Promise<OpenResult>
+  /**
+   * Ends the server: later calls throw. Opens that were accepted before still finish, and the
+   * private keys in memory are overwritten when the last of them has ended.
+   */
+  dispose(): void
+}
+
+/**
+ * A request that passed every check. It has the key for one response: end it with `seal` or
+ * `dispose`, which overwrite the plaintext in the addon. Otherwise that waits for the garbage
+ * collector.
+ */
+export declare class Opened {
+  /**
+   * The body for the application. Never log it.
+   *
+   * The first read copies it, and that copy is yours: overwrite it with `fill(0)` when you are
+   * done. Throws if the first read is after `seal` or `dispose`.
+   */
+  get body(): Buffer
+  /** The verified ID of the device, 16 bytes. `undefined` for an unsigned request. */
+  get deviceId(): Uint8Array | undefined
+  /**
+   * Seals the response, once. `contentType` is the type of `plaintext`, `undefined` if there is
+   * none.
+   *
+   * A status that cannot carry a body (204, 205, 304, or outside 200 to 599) and a content type
+   * that cannot be sent give a sealed 500 without content: compare `status` to notice it.
+   */
+  seal(status: number, contentType: string | undefined, plaintext: Uint8Array): EnvelopeResponse
+  /** Ends the request without a response. */
+  dispose(): void
 }
 
 /** A complete HTTP response, to be sent as it is. */

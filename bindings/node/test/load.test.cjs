@@ -13,7 +13,10 @@ test("require loads the addon through the CommonJS loader", () => {
   assert.equal(typeof addon, "object");
   // Every export, so that nothing of a test build gets into the package unnoticed.
   // `__napiBindingTarget` comes from the generated loader.
-  assert.deepEqual(Object.keys(addon).sort(), ["__napiBindingTarget", "EnvelopeServer"].sort());
+  assert.deepEqual(
+    Object.keys(addon).sort(),
+    ["__napiBindingTarget", "EnvelopeServer", "Opened"].sort(),
+  );
   const loaded = Object.keys(require.cache).filter((file) => file.endsWith(".node"));
   assert.equal(loaded.length, 1, "exactly one native addon is loaded");
   assert.equal(require.cache[loaded[0]].exports, addon);

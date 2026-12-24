@@ -226,7 +226,7 @@ features:
       - "cd integrations/okhttp && ./gradlew test lint ktlintCheck detekt"
 
   - id: F50-node
-    description: Node binding - napi-rs crate, npm layout, prebuilds, server options and head check, no open yet (T3.4)
+    description: Node binding - napi-rs crate, npm layout, prebuilds, server options, open and seal, no conformance run yet (T3.4)
     depends_on: [F12-core]
     paths:
       - "bindings/node/**"
@@ -234,7 +234,7 @@ features:
       - "cd bindings/node && npm ci && npm_new_version=0.0.0 npm run build && git diff --exit-code index.js index.d.ts && npm test && npm run lint"
 
   - id: F51-node-http
-    description: Node server integrations - Redis replay guard, no middleware or binding yet (T3.5)
+    description: Node server integrations - Redis replay guard, no middleware yet (T3.5)
     paths:
       - "integrations/node/**"
     tests:

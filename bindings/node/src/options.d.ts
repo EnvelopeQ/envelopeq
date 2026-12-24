@@ -25,7 +25,7 @@ export interface EnvelopeServerOptions {
   policy?: ServerPolicy
   /** The time in Unix seconds. Default: the system clock. If it fails, the request is E310. */
   clock?: () => number | Promise<number>
-  /** How long one call of a callback may take, in milliseconds, at least 1. Default: 5000. */
+  /** How long one call of a callback may take, in milliseconds, 1 to 10000. Default: 5000. */
   callbackTimeoutMs?: number
   /** How many requests are opened at the same time, at least 1. Default: 64. */
   maxConcurrentOpens?: number
@@ -63,6 +63,10 @@ export interface ReplayGuard {
   /**
    * Records `requestId` for `service` until `expiresAt` (Unix seconds), as one atomic operation.
    * `partition` is the 16-byte device ID, or `"unsigned"`. If it fails, the request is E407.
+   *
+   * The guard must compare `expiresAt` with its own clock, in the same atomic operation, and answer
+   * `"unavailable"` if it has passed. The earlier entry of a replay may be gone by then, so
+   * `"inserted"` would let the request run twice.
    */
   insert(
     service: Uint8Array,
@@ -82,4 +86,27 @@ export interface DeviceKeys {
   /** ML-DSA-65, 1952 bytes. */
   mldsa: Uint8Array
 }
+
+/**
+ * A received request, for `open`. Header values and `target` are strings with one character per
+ * byte, as Node gives them. Leave out a header that is absent.
+ */
+export interface EnvelopeRequest {
+  method: string
+  /** The request target as received, such as `req.url` before any router changed it. */
+  target: string
+  /** The `Content-Type` header value. */
+  contentType?: string | undefined
+  /** The `EnvelopeQ-Content-Type` header value. */
+  envelopeqContentType?: string | undefined
+  /** The body after transfer decoding. */
+  body: Uint8Array
+  /** Refuses an unsigned request to this route. `false` does not weaken `deviceSignatures`. */
+  requireSignature?: boolean | undefined
+}
+
+/** The result of `open`: the request, or why the server does not accept it. */
+export type OpenResult =
+  | { opened: Opened; refused?: undefined }
+  | { refused: Refusal; opened?: undefined }
 
