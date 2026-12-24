@@ -91,6 +91,7 @@ jobs:
   kotlin:
     paths:
       - bindings/kotlin/**
+      - .cargo/**
       - ffi/**
       - core/**
       - Cargo.toml
@@ -98,7 +99,7 @@ jobs:
       - rust-toolchain.toml
     run: >-
       cd bindings/kotlin &&
-      ./gradlew --no-daemon test lint ktlintCheck detekt assembleRelease verifyAar
+      ./gradlew --no-daemon test lint ktlintCheck detekt assembleDebugAndroidTest assembleRelease verifyAar
   node:
     paths:
       - bindings/node/**
@@ -188,7 +189,7 @@ features:
     paths:
       - "bindings/kotlin/**"
     tests:
-      - "cd bindings/kotlin && ./gradlew test lint ktlintCheck detekt assembleRelease verifyAar"
+      - "cd bindings/kotlin && ./gradlew test lint ktlintCheck detekt assembleDebugAndroidTest assembleRelease verifyAar"
       - "cd bindings/kotlin && ./gradlew connectedDebugAndroidTest"
 
   - id: F21-okhttp

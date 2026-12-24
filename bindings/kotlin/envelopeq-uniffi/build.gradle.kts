@@ -8,6 +8,7 @@ import javax.inject.Inject
 // here, and no explicitApi(): the generated code does not declare every visibility.
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.ktlint)
 }
 
 android {
@@ -28,6 +29,10 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+ktlint {
+    filter { exclude { "/build/generated/" in it.file.invariantSeparatorsPath } }
 }
 
 dependencies {
@@ -91,7 +96,12 @@ abstract class GenerateUniffiKotlin : CargoTask() {
 
     @TaskAction
     fun generate() {
-        val library = libraries.get().asFileTree.files.filter { it.name == "libenvelopeq_ffi.so" }.minOf { it }
+        val library =
+            libraries
+                .get()
+                .asFileTree.files
+                .filter { it.name == "libenvelopeq_ffi.so" }
+                .minOf { it }
         execOps.exec {
             workingDir(repoRoot)
             commandLine("cargo", "run", "--locked", "-p", "envelopeq-ffi")
@@ -114,7 +124,13 @@ abstract class VerifyAar : DefaultTask() {
             listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64").map { "jni/$it/libenvelopeq_ffi.so" }.toSet()
         val facade = "uniffi/envelopeq_ffi/Envelopeq_ffiKt.class"
         ZipFile(aar.get().asFile).use { zip ->
-            val libs = zip.entries().asSequence().map { it.name }.filter { it.endsWith(".so") }.toSet()
+            val libs =
+                zip
+                    .entries()
+                    .asSequence()
+                    .map { it.name }
+                    .filter { it.endsWith(".so") }
+                    .toSet()
             val classes =
                 ZipInputStream(zip.getInputStream(zip.getEntry("classes.jar"))).use { jar ->
                     generateSequence { jar.nextEntry }.map { it.name }.toSet()
@@ -136,7 +152,7 @@ tasks.withType<CargoTask>().configureEach {
     repoRoot = rustRoot
     rustSources.from(
         listOf("Cargo.toml", "Cargo.lock", "rust-toolchain.toml").map(rustRoot::resolve),
-        listOf("core", "ffi").map { fileTree(rustRoot.resolve(it)) { exclude("**/target/**") } },
+        listOf(".cargo", "core", "ffi").map { fileTree(rustRoot.resolve(it)) { exclude("**/target/**") } },
     )
 }
 

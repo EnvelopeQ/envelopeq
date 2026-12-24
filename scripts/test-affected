@@ -52,7 +52,7 @@ check "core file json" '["rust","kotlin","node"]' --base "$map_commit" --json
 reset
 
 touch_file .cargo/config.toml
-check "cargo config" "rust" --base "$map_commit"
+check "cargo config" $'rust\nkotlin' --base "$map_commit"
 reset
 
 touch_file "core/src/ž.rs"

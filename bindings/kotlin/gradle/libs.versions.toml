@@ -1,3 +1,5 @@
+# No Kotlin version: the modules use the one built into AGP. A library compiled with an older
+# Kotlin can be used from more apps than one compiled with the newest.
 [versions]
 agp = "9.5.3"
 jna = "5.19.1"
