@@ -142,6 +142,9 @@ features:
       - "README.md"
       - "CONTRIBUTING.md"
       - "SECURITY.md"
+      - "CHANGELOG.md"
+      - "release-please-config.json"
+      - ".release-please-manifest.json"
 
   - id: F01-docs
     description: Conventions, security checklist, ADRs and layer overviews

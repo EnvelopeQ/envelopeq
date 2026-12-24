@@ -27,6 +27,17 @@ the second one is agreed between the maintainers, not enforced by a rule.
 
 Full rules: [docs/conventions.md](docs/conventions.md).
 
+## Releases
+
+[release-please](https://github.com/googleapis/release-please) keeps one open pull request,
+`chore(release): <version>`, with the next version and the changelog, built from the commit
+messages on `main`. Merging it creates the tag `v<version>` and the GitHub release. Only the
+maintainers merge it.
+
+All packages have the same version. Do not edit a version or `CHANGELOG.md` by hand. A new
+package starts at the version in `.release-please-manifest.json` and is listed under
+`extra-files` in `release-please-config.json`; `scripts/test/versions.test.mjs` checks both.
+
 ## Security issues
 
 Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
