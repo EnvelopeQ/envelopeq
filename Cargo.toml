@@ -7,8 +7,9 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/envelopeq/envelopeq"
 
-# The API of bindings/node (napi-rs) will need unsafe and must not inherit this. ffi/ inherits
-# it: the code that UniFFI expands to compiles under `forbid`. core/ also has #![forbid].
+# bindings/node (napi-rs) has its own table with `deny`, because its macros expand to an `allow`.
+# ffi/ inherits this one: the code that UniFFI expands to compiles under `forbid`. core/ also has
+# #![forbid].
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
