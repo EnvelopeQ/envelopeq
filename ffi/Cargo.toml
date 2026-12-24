@@ -16,7 +16,8 @@ path = "uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
-# The code generator. A feature, so that its dependencies stay out of the shipped library.
+# The code generator. A feature, so that `uniffi_bindgen` and the crates that only it needs stay
+# out of the library. `uniffi_pipeline` (with `tempfile` and others) always comes with `uniffi`.
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [lints]
