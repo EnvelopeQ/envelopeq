@@ -316,6 +316,9 @@ func TestEverySealedResponse(t *testing.T) {
 			continue
 		}
 		n++
+		if len(v.Seal.ResponseNonce) != responseNonceLen {
+			t.Errorf("%s: wrong length of response_nonce", v.ID)
+		}
 		r := sealResponseVector(t, f, v)
 		for _, c := range []struct {
 			name      string
