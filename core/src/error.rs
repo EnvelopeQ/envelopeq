@@ -231,6 +231,19 @@ impl EnvelopeError {
         let plaintext = format!(r#"{{"status":{status},"code":"{code}"{now}}}"#);
         Some((status, plaintext.into_bytes()))
     }
+
+    /// The unencrypted error response of 2.6.1: the HTTP status and the exact body.
+    pub(crate) fn unencrypted_problem(self) -> (u16, Vec<u8>) {
+        let status: u16 = match self {
+            Self::WrongContentType => 415,
+            Self::TooLarge => 413,
+            Self::RandomnessFailed => 500,
+            _ => 400,
+        };
+        let code = self.code();
+        let body = format!(r#"{{"status":{status},"code":"{code}"}}"#);
+        (status, body.into_bytes())
+    }
 }
 
 /// The caller's configuration is not valid, for example a [`Signer`](crate::Signer) key.

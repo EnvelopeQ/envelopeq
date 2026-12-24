@@ -213,7 +213,7 @@ impl<R: TryCryptoRng + 'static> Sender<R> {
 /// ([`check_request`](crate::check_request)).
 ///
 /// A successful open gives no replay protection: the checks of 3.5 must still pass before the
-/// request has any side effect. They are not public until `ServerContext` (#23).
+/// request has any side effect. [`ServerContext::open`](crate::ServerContext::open) runs them all.
 ///
 /// Every failure, in the KEM or in the AEAD, is the one error E201 (2.5). To keep the time
 /// the same, a KEM failure still runs the key schedule and `Open`, with a dummy secret.
