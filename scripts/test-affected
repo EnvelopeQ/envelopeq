@@ -80,6 +80,10 @@ touch_file integrations/okhttp/envelopeq-okhttp/build.gradle.kts
 check "okhttp integration" "okhttp" --base "$map_commit"
 reset
 
+touch_file integrations/node/src/redis.ts
+check "node integrations" "node-http" --base "$map_commit"
+reset
+
 touch_file bindings/node/src/lib.rs
 check "node binding" $'rust\nnode' --base "$map_commit"
 reset
@@ -113,15 +117,15 @@ check "examples index only" "" --base "$map_commit"
 reset
 
 touch_file .github/workflows/ci.yml
-check "workflow selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\ngocheck' --base "$map_commit"
+check "workflow selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\nnode-http\ngocheck' --base "$map_commit"
 reset
 
 touch_file scripts/x
-check "script selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\ngocheck' --base "$map_commit"
+check "script selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\nnode-http\ngocheck' --base "$map_commit"
 reset
 
-check "map change selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\ngocheck' --base "$base"
-check "--all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\ngocheck' --all
+check "map change selects all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\nnode-http\ngocheck' --base "$base"
+check "--all" $'rust\nrepo\ntestbed\nandroid\nokhttp\nkotlin\nnode\nnode-http\ngocheck' --all
 check "unknown job" "exit:2 affected: unknown job: nope" --run nope
 check "glob as job name" "exit:2 affected: unknown job: *" --run "*"
 check "bad option" "exit:2 affected: unknown option: --bogus" --bogus

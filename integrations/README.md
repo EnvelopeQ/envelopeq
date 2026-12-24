@@ -7,5 +7,6 @@ change the wire format.
 | Directory | Integration | Binding | Status |
 | --- | --- | --- | --- |
 | `okhttp/` | OkHttp interceptor (Android) | `bindings/kotlin` | in progress (T3.3, #25) |
+| `node/` | Express and Fastify middleware, Redis replay cache | `bindings/node` | in progress (T3.5, #27) |
 
-Planned: URLSession, Dio, Express/Fastify, ASP.NET Core, Spring, `net/http`, `fetch`.
+Planned: URLSession, Dio, ASP.NET Core, Spring, `net/http`, `fetch`.
