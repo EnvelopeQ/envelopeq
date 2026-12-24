@@ -17,6 +17,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // An emulator that Gradle creates, starts and stops: ./gradlew api35DebugAndroidTest
+    testOptions.managedDevices.localDevices.register("api35") {
+        device = "Pixel 6"
+        apiLevel = 35
+        systemImageSource = "aosp-atd"
+    }
 }
 
 kotlin {

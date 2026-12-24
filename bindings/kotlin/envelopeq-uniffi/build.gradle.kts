@@ -172,7 +172,10 @@ val generateUniffiKotlin =
 
 androidComponents {
     onVariants { variant ->
-        variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdkBuild, CargoNdkBuild::outputDir)
+        // Temporary break: the debug variant has no library, so the emulator test must fail.
+        if (variant.buildType != "debug") {
+            variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdkBuild, CargoNdkBuild::outputDir)
+        }
         variant.sources.kotlin?.addGeneratedSourceDirectory(generateUniffiKotlin, GenerateUniffiKotlin::outputDir)
     }
     onVariants(selector().withBuildType("release")) { variant ->
