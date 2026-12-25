@@ -88,6 +88,10 @@ touch_file bindings/node/src/lib.rs
 check "node binding" $'rust\nnode' --base "$map_commit"
 reset
 
+touch_file bindings/node/package.json
+check "node package" $'rust\nrepo\nnode' --base "$map_commit"
+reset
+
 touch_file bindings/kotlin/envelopeq/build.gradle.kts
 check "kotlin binding" "kotlin" --base "$map_commit"
 reset

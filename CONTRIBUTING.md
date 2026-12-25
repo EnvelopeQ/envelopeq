@@ -39,6 +39,28 @@ package starts at the version in `.release-please-manifest.json` and is listed u
 `extra-files` in `release-please-config.json`. `scripts/test/versions.test.mjs` checks both for
 Cargo and npm packages; a PR that adds another kind of package extends that test.
 
+### Rebuild an artifact
+
+The native libraries are reproducible: `scripts/build-artifacts <target>` on the commit of a
+release gives the same bytes as the release. It writes the files, their `SHA256SUMS` and a
+`build-info.txt` to `dist/artifacts/<target>/`; run it without a target for the list. It needs
+bash, [rustup](https://rustup.rs) and Node; on Linux also `objdump`; for `android` also `unzip`, the
+tools of [bindings/kotlin](bindings/kotlin/README.md) and `ANDROID_HOME`, with the NDK inside it. The
+paths of the checkout and of `CARGO_HOME` (default `~/.cargo`) must not contain a space. Build on the system and architecture that
+`release-artifacts.yml` uses for the target.
+
+To compare, run this in the output directory (`shasum -a 256 -c` where `sha256sum` is missing):
+
+```sh
+grep envelopeq.linux-x64-gnu.node path/to/release/SHA256SUMS | sha256sum -c
+```
+
+The repository pins Rust, the crates and the Android NDK. The Linux compiler, which napi-rs downloads
+from npm, has a fixed version but no hash in this repository. The repository does not pin the
+MSVC linker, Xcode, the JDK and cargo-ndk: use the versions in the `build-info` file of the
+release, or the result can differ. The workflow `release-artifacts.yml` builds every target twice,
+in different directories, and fails if the bytes differ.
+
 ## Security issues
 
 Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
