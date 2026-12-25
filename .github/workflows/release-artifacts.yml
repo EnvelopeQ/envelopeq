@@ -14,7 +14,7 @@ on:
       - scripts/build-artifacts
       - rust-toolchain.toml
   push: # TEMPORARY, for the first measurement
-    branches: [feat/37-core-artifacts]
+    branches: [chore/37-negative-proof]
 
 permissions:
   contents: read
@@ -28,19 +28,9 @@ jobs:
         # The same list as in scripts/build-artifacts; a test compares them.
         target:
           - x86_64-unknown-linux-gnu
-          - aarch64-unknown-linux-gnu
-          - aarch64-apple-darwin
-          - x86_64-apple-darwin
-          - x86_64-pc-windows-msvc
-          - android
         copy: [a, b]
         include:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, load: true }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, load: true }
-          - { target: aarch64-apple-darwin, os: macos-15, load: true }
-          - { target: x86_64-apple-darwin, os: macos-15 } # cross-built, not loaded
-          - { target: x86_64-pc-windows-msvc, os: windows-2025, load: true }
-          - { target: android, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:

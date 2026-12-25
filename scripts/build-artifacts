@@ -8,8 +8,7 @@
 set -euo pipefail
 
 # The targets of the bindings that exist: `napi.targets` of bindings/node, and the Android AARs.
-targets="x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin
-x86_64-apple-darwin x86_64-pc-windows-msvc android"
+targets="x86_64-unknown-linux-gnu"
 
 die() { echo "build-artifacts: $*" >&2; exit 1; }
 
@@ -110,6 +109,7 @@ main() {
     *-apple-darwin) RUSTFLAGS+=" -C link-arg=-Wl,-install_name,@rpath/$file" ;;
     *-windows-msvc) RUSTFLAGS+=" -C link-arg=-Brepro" ;; # no time stamp
   esac
+  if [[ "$root" == */copy-b/* ]]; then RUSTFLAGS=""; check_paths() { :; }; fi # negative proof
   export CARGO_HOME RUSTFLAGS
 
   if [[ "$target" == android ]]; then
