@@ -154,7 +154,10 @@ jobs:
       - run: cargo install --locked cargo-ndk --version 4.1.2
       # The ndkVersion of bindings/kotlin/envelopeq-uniffi/build.gradle.kts.
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006"'
+      # No cache: a used Gradle home can hide an entry missing from verification-metadata.xml.
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
       - run: scripts/affected --run kotlin
       # Not in the map's `run`: scripts/affected must not need an emulator on every machine.
       - name: let the runner user access KVM

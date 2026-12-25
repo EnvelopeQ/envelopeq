@@ -42,3 +42,30 @@ one of its own.
 
 `-PrustAbis=arm64-v8a` (a comma-separated list) builds only the ABI of your emulator, which
 is faster. `verifyAar` always needs all four.
+
+## Dependency checksums
+
+Gradle refuses a dependency or plugin whose SHA-256 is not in
+`gradle/verification-metadata.xml`. Only `*-sources.jar` and `*-javadoc.jar` are accepted without
+one: an IDE downloads them, and no build uses them.
+
+After a version change, update the file in a clean checkout, with an empty Gradle home, because a
+used one hides entries:
+
+```sh
+GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --no-daemon -PrustAbis=arm64-v8a \
+  --write-verification-metadata sha256 \
+  test lint ktlintCheck detekt assembleDebugAndroidTest assembleRelease
+```
+
+Then, by hand:
+
+- Remove the entries of the old version. Gradle only adds entries, and an old one stays accepted.
+- If the version of `aapt2` changed, add the jars of the other two systems. Gradle records only that
+  of the machine it runs on. Take them from
+  `https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/`,
+  compare each with the `.sha1` published next to it, and say in `origin` where the hash comes from.
+- Read the diff of the file. Only the changed dependency and what it brings may differ.
+
+Do not turn the check off, with `org.gradle.dependency.verification` or with
+`disableDependencyVerification()`.

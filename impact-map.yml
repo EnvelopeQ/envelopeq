@@ -64,8 +64,15 @@ jobs:
       npm ci --prefix scripts &&
       scripts/conformance rust
   repo:
-    # bindings/node/package.json: a test compares its targets with scripts/build-artifacts.
-    paths: [scripts/**, impact-map.yml, test-vectors/**, bindings/node/package.json]
+    # Tests in scripts/test/ read these files outside scripts/: gradle-verification.test.mjs
+    # the Gradle files, build-artifacts.test.mjs the targets in bindings/node/package.json.
+    paths:
+      - scripts/**
+      - impact-map.yml
+      - test-vectors/**
+      - bindings/kotlin/gradle/verification-metadata.xml
+      - bindings/kotlin/gradle.properties
+      - bindings/node/package.json
     run: >-
       git ls-files -z scripts | xargs -0 awk 'FNR == 1 && /^#!.*bash/ { print FILENAME }' |
       xargs shellcheck &&
@@ -225,6 +232,7 @@ features:
     tests:
       - "cd bindings/kotlin && ./gradlew test lint ktlintCheck detekt assembleDebugAndroidTest assembleRelease verifyAar"
       - "cd bindings/kotlin && ./gradlew api35DebugAndroidTest"
+      - "npm ci --prefix scripts && npm test --prefix scripts"
 
   - id: F21-okhttp
     description: OkHttp integration for Android - sealing interceptor and manifest cache, no binding yet (T3.3)
