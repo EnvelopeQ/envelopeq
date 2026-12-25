@@ -92,6 +92,14 @@ touch_file bindings/kotlin/envelopeq/build.gradle.kts
 check "kotlin binding" "kotlin" --base "$map_commit"
 reset
 
+touch_file bindings/kotlin/gradle/verification-metadata.xml
+check "kotlin checksums" $'repo\nkotlin' --base "$map_commit"
+reset
+
+touch_file bindings/kotlin/gradle.properties
+check "kotlin gradle properties" $'repo\nkotlin' --base "$map_commit"
+reset
+
 touch_file ffi/src/lib.rs
 check "ffi file" $'rust\nkotlin' --base "$map_commit"
 reset

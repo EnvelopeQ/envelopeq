@@ -64,7 +64,13 @@ jobs:
       npm ci --prefix scripts &&
       scripts/conformance rust
   repo:
-    paths: [scripts/**, impact-map.yml, test-vectors/**]
+    # The Gradle files: scripts/test/gradle-verification.test.mjs reads them.
+    paths:
+      - scripts/**
+      - impact-map.yml
+      - test-vectors/**
+      - bindings/kotlin/gradle/verification-metadata.xml
+      - bindings/kotlin/gradle.properties
     run: >-
       git ls-files -z scripts | xargs -0 awk 'FNR == 1 && /^#!.*bash/ { print FILENAME }' |
       xargs shellcheck &&
