@@ -132,9 +132,13 @@ async function requestChecks(v) {
 function errorResponse(v, { code, response: sent }) {
   const { status, body, problem } = v.expected;
   if (problem === undefined) {
-    // Not a field of the report. The client tells the two kinds of error apart by it (2.6.2).
-    assert.equal(sent.contentType, "application/problem+json", `${v.id}: content type`);
-    return same(code, { status: sent.status === status, body: textOf(sent.body) === body });
+    // The content type is not a field of the report, so a wrong one counts as a wrong body. The
+    // client tells the two kinds of error apart by it (2.6.2).
+    const typed = sent.contentType === "application/problem+json";
+    return same(code, {
+      status: sent.status === status,
+      body: typed && textOf(sent.body) === body,
+    });
   }
   if (sent.status !== status) return fail(code, "status");
   let decrypted;
