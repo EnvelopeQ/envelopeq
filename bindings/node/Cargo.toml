@@ -19,6 +19,10 @@ unsafe_code = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 
+[features]
+# The class of `src/vector_tests.rs` for the conformance runner. Never in a published build.
+vector-tests = []
+
 [dependencies]
 envelopeq-core = { path = "../../core", version = "0.0.0" }
 # Randomness of the operating system, for the responses that the server encrypts.

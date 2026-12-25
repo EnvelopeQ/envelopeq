@@ -231,7 +231,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: scripts/affected --run node
         if: matrix.node == 24
-      # scripts/ needs Node 24.
+      # scripts/ needs Node 24, so the conformance runner starts without the checker here. That no
+      # check is missing is proved on Node 24.
       - name: build and test on Node 22
         if: matrix.node == 22
         working-directory: bindings/node
@@ -239,6 +240,8 @@ jobs:
           npm ci
           npm run build
           npm test
+          npm run build:conformance
+          node --test test/conformance/server.mjs
       # The Intel prebuild is cross-built here and not run.
       - name: cross-build x86_64-apple-darwin
         if: matrix.os == 'macos-15'

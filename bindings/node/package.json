@@ -40,6 +40,7 @@
   },
   "scripts": {
     "build": "napi build --platform --release",
+    "build:conformance": "napi build --platform --release --features vector-tests --output-dir target/conformance",
     "test": "node --test \"test/*.test.*\"",
     "lint": "biome ci --error-on-warnings && tsc"
   },

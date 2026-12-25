@@ -4,6 +4,7 @@
     "includes": [
       "**",
       "!npm",
+      "!target",
       "!package-lock.json",
       "!index.js",
       "!index.d.ts",

@@ -30,6 +30,18 @@ export const LANGUAGES = {
       { issue: 82, group: "response", check: "open", count: 25 }, // 2.6.2 and 3.8 on the client
     ],
   },
+  // The server half. Needs `npm run build:conformance` in bindings/node, again after each change
+  // to the Rust code. Not started through npm:
+  // without a shell, Windows cannot run npm.cmd.
+  node: {
+    command: ["node", "--test", "bindings/node/test/conformance/server.mjs"],
+    leftOut: [],
+    pending: [
+      { issue: 26, group: "request", check: "seal", count: 6 },
+      { issue: 26, group: "response", check: "open", count: 39 },
+      { issue: 26, group: "manifest", check: "verify", count: 38 },
+    ],
+  },
   // Not a binding: an independent implementation that checks the vectors (tools/gocheck).
   gocheck: {
     // -count=1: the go test cache does not see a change in test-vectors/.
