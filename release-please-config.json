@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "pull-request-title-pattern": "chore(release): ${version}",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "include-component-in-tag": false,
+      "initial-version": "0.1.0-alpha.1",
+      "versioning": "prerelease",
+      "prerelease": true,
+      "prerelease-type": "alpha.1",
+      "bump-minor-pre-major": true,
+      "extra-files": [
+        { "type": "toml", "path": "core/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "ffi/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "bindings/node/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "tools/vectorgen/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "core/fuzz/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "ffi/Cargo.toml", "jsonpath": "$.dependencies['envelopeq-core'].version" },
+        { "type": "toml", "path": "bindings/node/Cargo.toml", "jsonpath": "$.dependencies['envelopeq-core'].version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" },
+        { "type": "toml", "path": "core/fuzz/Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" },
+        { "type": "json", "path": "bindings/node/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/npm/darwin-arm64/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/npm/darwin-x64/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/npm/linux-arm64-gnu/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/npm/linux-x64-gnu/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/npm/win32-x64-msvc/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "integrations/node/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "bindings/node/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "json", "path": "integrations/node/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "integrations/node/package-lock.json", "jsonpath": "$.packages[''].version" }
+      ]
+    }
+  }
+}

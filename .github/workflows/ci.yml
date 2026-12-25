@@ -37,6 +37,8 @@ jobs:
           node-version: 24 # scripts/package.json engines
       - run: npm ci --prefix scripts
       - run: scripts/impact-check
+      # Also every PR: a new package outside `scripts/` does not select the `repo` job.
+      - run: node --test scripts/test/versions.test.mjs
       - id: affected
         env:
           BASE_REF: ${{ github.base_ref }}
