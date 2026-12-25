@@ -39,6 +39,19 @@ package starts at the version in `.release-please-manifest.json` and is listed u
 `extra-files` in `release-please-config.json`. `scripts/test/versions.test.mjs` checks both for
 Cargo and npm packages; a PR that adds another kind of package extends that test.
 
+### Rebuild an artifact
+
+The native libraries are reproducible: `scripts/build-artifacts <target>` on the commit of a
+release gives the same bytes as the release. It writes the files, their `SHA256SUMS` and a
+`build-info.txt` to `dist/artifacts/<target>/`; run it without a target for the list. It needs
+bash, [rustup](https://rustup.rs), Node and, for `android`, the tools of
+[bindings/kotlin](bindings/kotlin/README.md). The path of the checkout must not contain a space.
+
+The repository pins Rust, the crates, the Android NDK and the Linux toolchain. It does not pin the
+MSVC linker, Xcode, the JDK and cargo-ndk: use the versions in the `build-info` file of the
+release, or the result can differ. The workflow `release-artifacts.yml` builds every target twice,
+in different directories, and fails if the bytes differ.
+
 ## Security issues
 
 Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).

@@ -52,14 +52,18 @@ check_glibc() {
 
 # What a rebuild must match and the repository does not pin.
 build_info() {
-  local target="$1" vs
+  local target="$1" version vs
   # `-dirty`: the result does not belong to the commit.
   echo "commit: $(git describe --always --abbrev=40 --exclude '*' --dirty)"
   echo "target: $target"
   echo "image: ${ImageOS:-local} ${ImageVersion:-}"
   rustc -vV
   case "$target" in
-    *-linux-gnu) "$HOME"/.napi-rs/cross-toolchain/*/"$target/bin/$target-gcc" --version | head -n 1 ;;
+    *-linux-gnu)
+      version="$(node -p 'require("./bindings/node/node_modules/@napi-rs/cross-toolchain/package.json").version')"
+      echo "cross-toolchain: $version"
+      "$HOME/.napi-rs/cross-toolchain/$version/$target/bin/$target-gcc" --version | head -n 1
+      ;;
     *-apple-darwin) xcodebuild -version; ld -v 2>&1 | head -n 1 ;;
     *-windows-msvc)
       vs="$("$(cygpath -F 42)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' \
