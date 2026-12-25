@@ -37,13 +37,16 @@ const guardWith = (
 ): Promise<RedisReplayGuard> =>
   RedisReplayGuard.create(on, { quotas: { unsigned: 100 }, ...options });
 
-/** Waits until a second of the store's clock has just begun, and returns it. */
+/**
+ * Waits until a second of the store's clock has just begun, and returns it. Redis drops a key only
+ * after the millisecond it expires in, so this returns a few milliseconds into the second.
+ */
 async function secondStart(): Promise<number> {
   const start = await storeTime();
   for (;;) {
     const now = await storeTime();
-    if (now > start) return now;
     await sleep(5);
+    if (now > start) return now;
   }
 }
 

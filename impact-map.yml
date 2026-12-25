@@ -243,7 +243,7 @@ features:
       - "cd bindings/node && npm ci && npm run build:conformance && cd ../.. && npm ci --prefix scripts && scripts/conformance node"
 
   - id: F51-node-http
-    description: Node server integrations - Redis replay guard, no middleware yet (T3.5)
+    description: Node server integrations - Redis replay guard and Express middleware, no Fastify and not wired to the binding yet (T3.5)
     paths:
       - "integrations/node/**"
     tests:

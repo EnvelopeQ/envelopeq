@@ -1,8 +1,11 @@
 # EnvelopeQ server integrations for Node.js
 
-Express and Fastify middleware and a Redis replay cache (T3.5, #27). Work in progress: only the
-replay cache is here. `EnvelopeServer` of the Node binding takes it as `replayGuard`. The package
-is not published to npm; `private: true` stays until the release pipeline exists.
+Express and Fastify middleware and a Redis replay cache (T3.5, #27). Work in progress: the replay
+cache and the Express middleware are here, the Fastify plugin is not. `EnvelopeServer` of the Node
+binding takes the replay cache as `replayGuard`. **The middleware cannot be used yet:** it is not
+wired to the binding, whose API has a slightly different shape, and only the tests fill that place,
+with a fake. The package is not published to npm; `private: true` stays until the release pipeline
+exists.
 
 ## Redis replay guard
 
@@ -52,6 +55,41 @@ The code cannot check these, so you have to:
   replayed until its timestamp is too old. The same goes for `FLUSHDB` and for restoring a backup.
 - **Access.** Whoever can write to this Redis can turn the replay protection off. Use a password
   or ACL, and TLS outside a private network.
+
+## Express middleware
+
+`envelopeq(server, options)` from `@envelopeq/server/express` is for Express 5. It opens the request
+envelope, gives the application the plain request, and seals whatever the application answers,
+errors included.
+
+- **Mount it before everything that reads the body.** It sets `req.body` itself: the parsed value
+  for `application/json`, otherwise a `Buffer`. Parsers mounted later do nothing.
+- **Plain requests are refused** with E101, GET and HEAD included. Mount routes that take them
+  outside the middleware.
+- `req.envelopeq.deviceId` is the verified device ID, absent for an unsigned request. All other
+  request headers are passed on, but they are not authenticated (spec 4.5). Some are removed from
+  `req.headers`, but not from `req.rawHeaders` and `req.headersDistinct`: `Range` and the `If-*`
+  conditional headers, because an attacker could use them to test guesses of a response, and
+  `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`, which could change the method.
+  `req.trailers` is not authenticated either, and nothing is removed from it.
+- **The target must be the one the client sent.** If a gateway changes the path, give a `target`
+  function that rebuilds it, otherwise the open fails. Compute it from `req.originalUrl`, for example
+  by adding a fixed prefix, and never from a header such as `X-Original-URI`. Whoever sets that
+  header could send an envelope sealed for one route to another.
+- An internal error of the open, or an error thrown by `target`, goes to the error handlers as a
+  fixed 500 without the original message and stack, because that response is not sealed.
+- **Error handlers must answer or pass the error on.** One that calls `next()` without the error lets
+  the routes run with a request that was not opened, and their answer is sent in plaintext.
+  `req.envelopeq` is only set after a successful open.
+- The response is collected and sent in one piece, so streaming does not work. A body over
+  `maxResponseSize` (16 MiB by default) becomes a sealed 500 with an empty body.
+- 204 and 205 become 200 with an empty body, and 304 becomes 500, because a response envelope needs
+  a body. 1xx responses are not sent.
+- **Mount `compression` outside, or not at all.** Outside, it leaves the envelope alone. Inside, the
+  response becomes an empty 500, because the size of a compressed body can reveal secrets in it.
+- `ETag`, digests and other headers that describe the plaintext are removed, and the reason phrase
+  is always the standard one. Every other response header is sent as it is and is readable on the
+  way: do not put secrets in it.
 
 ## Build and test
 
