@@ -13,11 +13,14 @@ on:
       - .github/workflows/release-artifacts.yml
       - scripts/build-artifacts
       - rust-toolchain.toml
-  push: # TEMPORARY, for the first measurement
-    branches: [feat/37-core-artifacts]
 
 permissions:
   contents: read
+
+# macOS runners are scarce: a new push to a PR replaces the old run. Other runs are never cancelled.
+concurrency:
+  group: release-artifacts-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
