@@ -55,3 +55,10 @@ for (const build of builds) {
     assert.doesNotMatch(read("gradle.properties"), /org\.gradle\.dependency\.verification/);
   });
 }
+
+test("CI does not turn verification off on the command line", () => {
+  for (const file of ["impact-map.yml", ".github/workflows/ci.yml"]) {
+    const text = readFileSync(join(root, file), "utf8");
+    assert.doesNotMatch(text, /dependency[.-]verification|\s-F[\s=]*(off|lenient)\b/, file);
+  }
+});
