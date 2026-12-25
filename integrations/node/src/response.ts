@@ -12,6 +12,7 @@ const REMOVED = [
   "Digest",
   "Content-Digest",
   "Repr-Digest",
+  "Unencoded-Digest",
   "Last-Modified",
   "Content-Range",
   "Accept-Ranges",

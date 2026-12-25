@@ -238,6 +238,7 @@ test("headers that describe the plaintext are removed", async (t) => {
     Digest: "x",
     "Content-Digest": "x",
     "Repr-Digest": "x",
+    "Unencoded-Digest": "x",
     "Last-Modified": "x",
     "Content-Range": "x",
     "Accept-Ranges": "bytes",
@@ -263,6 +264,10 @@ test("a response that must not be sent becomes an empty 500", async (t) => {
   const write = (res: Response, size: number) => res.write("x".repeat(size));
   const cases: [string, (res: Response) => void][] = [
     ["problem type", (res) => res.type("application/envelopeq-problem+json").end(CANARY)],
+    [
+      "control byte in the type",
+      (res) => res.writeHead(200, { "Content-Type": "a\tb" }).end(CANARY),
+    ],
     ["304", (res) => res.status(304).end()],
     ["too large", (res) => res.end("x".repeat(101))],
     ["too large in parts", (res) => write(res, 60) && write(res, 41) && res.end()],
@@ -493,6 +498,67 @@ test("a body in many small chunks is put together", async (t) => {
   const head = CHUNKED.replace("application/json", "text/plain");
   await sendRaw(port, Buffer.concat([Buffer.from(head), ...small, Buffer.from("0\r\n\r\n")]));
   assert.ok(body.equals(server.requests[0]?.body ?? Buffer.alloc(0)));
+});
+
+test("an override of the method does not reach the application", async (t) => {
+  // The method is bound to the envelope; these headers are not.
+  let seen: string[] = [];
+  const { port } = await start(t, [
+    (req, res) => {
+      seen = Object.keys(req.headers);
+      res.send("ok");
+    },
+  ]);
+  const names = ["X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"];
+  const headers = Object.fromEntries(names.map((name) => [name, "DELETE"]));
+  assert.equal(unseal(await send(port, "{}", { headers })).status, 200);
+  assert.ok(seen.includes("content-type"));
+  for (const name of names) assert.equal(seen.includes(name.toLowerCase()), false, name);
+});
+
+test("a hook on `writeHead` mounted inside, as on-headers does, can set a header", async (t) => {
+  const hook: RequestHandler = (_req, res, next) => {
+    const { writeHead } = res;
+    res.writeHead = ((...args: Parameters<typeof writeHead>) => {
+      res.setHeader("Set-Cookie", "session=1");
+      return writeHead.apply(res, args);
+    }) as typeof writeHead;
+    next();
+  };
+  let respond: (res: Response) => void = () => {};
+  const { port } = await start(t, [hook, (_req, res) => respond(res)]);
+  const cases: [string, (res: Response) => void][] = [
+    ["end", (res) => void res.end(CANARY)],
+    ["write and end", (res) => void (res.write(CANARY) && res.end())],
+  ];
+  for (const [name, answer] of cases) {
+    respond = answer;
+    const got = await send(port, "{}");
+    assert.equal(unseal(got).text, CANARY, name);
+    assert.equal(got.headers.get("set-cookie"), "session=1", name);
+  }
+});
+
+test("an internal error of the open is not described in the response", async (t) => {
+  const seen: unknown[] = [];
+  const server = new FakeServer();
+  server.open = () => Promise.reject(Object.assign(new Error(CANARY), { status: 418 }));
+  // Without `env: "test"`, the default handler of Express answers with the stack.
+  const app = express().set("env", "development").use(envelopeq(server), never);
+  app.use(((error, _req, _res, next) => {
+    seen.push({ ...error, message: error.message, cause: error.cause });
+    next(error);
+  }) as express.ErrorRequestHandler);
+  // The default handler also logs the error, possibly after the answer.
+  const logged = new Promise((resolve) => t.mock.method(console, "error", resolve));
+  const answer = await send(await serve(t, app), "{}");
+  await logged;
+  assert.equal(answer.status, 500);
+  assert.equal(answer.raw.includes(CANARY), false);
+  const message = "the request envelope could not be opened";
+  assert.deepEqual(seen, [
+    { status: 500, statusCode: 500, expose: false, message, cause: undefined },
+  ]);
 });
 
 test("the application does not run if the open fails or the client leaves", async (t) => {

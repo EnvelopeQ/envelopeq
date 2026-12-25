@@ -67,10 +67,16 @@ errors included.
 - **Plain requests are refused** with E101, GET and HEAD included. Mount routes that take them
   outside the middleware.
 - `req.envelopeq.deviceId` is the verified device ID, absent for an unsigned request. All other
-  request headers are passed on, but they are not authenticated (spec 4.5). `Range` and the `If-*`
-  conditional headers are removed: an attacker could use them to test guesses of a response.
+  request headers are passed on, but they are not authenticated (spec 4.5). Some are removed from
+  `req.headers`, but not from `req.rawHeaders` and `req.headersDistinct`: `Range` and the `If-*`
+  conditional headers, because an attacker could use them to test guesses of a response, and
+  `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`, which could change the method.
 - **The target must be the one the client sent.** If a gateway changes the path, give a `target`
-  function that rebuilds it. Otherwise the open fails.
+  function that rebuilds it, otherwise the open fails. Compute it from `req.originalUrl`, for example
+  by adding a fixed prefix, and never from a header such as `X-Original-URI`. Whoever sets that
+  header could send an envelope sealed for one route to another.
+- An internal error of the open goes to the error handlers as a fixed 500 without the original
+  message, because that response is not sealed.
 - The response is collected and sent in one piece, so streaming does not work. A body over
   `maxResponseSize` (16 MiB by default) becomes a sealed 500 with an empty body.
 - 204 and 205 become 200 with an empty body, and 304 becomes 500, because a response envelope needs

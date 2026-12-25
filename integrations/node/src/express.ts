@@ -21,7 +21,9 @@ export interface EnvelopeqOptions {
   maxResponseSize?: number;
   /**
    * Gives the request target as the client sent it (spec 1.3.3), for a server behind a gateway
-   * that changes the path. The default is `req.originalUrl`.
+   * that changes the path. The default is `req.originalUrl`. Compute it from `req.originalUrl`,
+   * for example by adding a fixed prefix, and never from a header: whoever sets that header could
+   * send an envelope sealed for one route to another.
    */
   target?: (req: Request) => string;
 }

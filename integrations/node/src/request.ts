@@ -13,6 +13,10 @@ const CONDITIONAL = [
   "range",
 ];
 
+// The method is bound to the envelope, but these headers are not: with one of them an attacker on
+// the way could turn a sealed `POST` into a `DELETE`.
+const METHOD_OVERRIDE = ["x-http-method-override", "x-http-method", "x-method-override"];
+
 /**
  * Reads and opens the envelope of `req`, and turns the headers of `req` into those of the
  * plaintext request. If the server refuses the request, it is answered here and the result is
@@ -55,7 +59,7 @@ export async function openRequest(
     contentType: typeof contentType === "string" ? contentType : "",
     body,
   };
-  const result = await server.open(request);
+  const result = await open(server, request);
   if ("refused" in result) {
     sendEnvelope(res, result.refused);
     return undefined;
@@ -64,8 +68,18 @@ export async function openRequest(
   else delete headers["content-type"];
   headers["content-length"] = String(result.opened.body.length);
   delete headers["transfer-encoding"];
-  for (const name of CONDITIONAL) delete headers[name];
+  for (const name of [...CONDITIONAL, ...METHOD_OVERRIDE]) delete headers[name];
   return result.opened;
+}
+
+/** Opens `request`. An internal error is replaced, because the error handlers answer in plaintext. */
+async function open(server: EnvelopeServer, request: EnvelopeRequest) {
+  try {
+    return await server.open(request);
+  } catch {
+    const error = new Error("the request envelope could not be opened");
+    throw Object.assign(error, { status: 500, statusCode: 500, expose: false });
+  }
 }
 
 /** The body, or the number of bytes read when it passes `limit`. It rejects if the client goes. */

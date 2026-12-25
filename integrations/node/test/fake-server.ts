@@ -52,6 +52,7 @@ export class FakeServer implements EnvelopeServer {
     const sendable =
       contentType !== "application/envelopeq-problem+json" &&
       contentType.length <= 256 &&
+      ![...contentType].some((char) => char < " " || char === "\x7f") &&
       status >= 200 &&
       status <= 599 &&
       ![204, 205, 304].includes(status);
