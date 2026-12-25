@@ -16,6 +16,9 @@ die() { echo "build-artifacts: $*" >&2; exit 1; }
 # The path as the compilers on this system see it.
 native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
 
+# A zip file without entries: only the end record.
+empty_zip=504b0506000000000000000000000000000000000000
+
 # check_paths <file> <path>...: fails if the file contains one of the paths, with `/` or `\`.
 # The entries of an .aar, and of the .jar files in it, are compressed: unpack both levels first.
 check_paths() {
@@ -31,6 +34,8 @@ check_paths() {
   if [[ "$file" == *.aar ]]; then
     unzip -q "$file" -d "$tmp/aar" || die "$file does not unpack"
     while IFS= read -r jar; do
+      # A module without code has an empty classes.jar, which unzip calls an error.
+      [[ "$(od -An -v -tx1 "$jar" | tr -d ' \n')" != "$empty_zip" ]] || continue
       unzip -q "$jar" -d "$jar.unpacked" || die "$jar of $file does not unpack"
     done < <(find "$tmp/aar" -name '*.jar')
   else
@@ -52,9 +57,11 @@ check_glibc() {
 
 # What a rebuild must match and the repository does not pin.
 build_info() {
-  local target="$1" version vs
+  local target="$1" commit version vs
+  # Assigned before they are printed: a failure inside `echo "$(...)"` would not stop the script.
   # `-dirty`: the result does not belong to the commit.
-  echo "commit: $(git describe --always --abbrev=40 --exclude '*' --dirty)"
+  commit="$(git describe --always --abbrev=40 --exclude '*' --dirty)"
+  echo "commit: $commit"
   echo "target: $target"
   echo "image: ${ImageOS:-local} ${ImageVersion:-}"
   rustc -vV
@@ -68,7 +75,8 @@ build_info() {
     *-windows-msvc)
       vs="$("$(cygpath -F 42)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' \
         -property installationPath)"
-      echo "MSVC: $(cat "$(cygpath -u "$vs")/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt")"
+      version="$(cat "$(cygpath -u "$vs")/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt")"
+      echo "MSVC: $version"
       ;;
     android)
       grep -o 'ndkVersion = "[^"]*"' bindings/kotlin/envelopeq-uniffi/build.gradle.kts
@@ -113,10 +121,11 @@ main() {
   export CARGO_HOME RUSTFLAGS
 
   if [[ "$target" == android ]]; then
-    secret_paths+=("${ANDROID_HOME:?}")
+    secret_paths+=("${ANDROID_HOME:?}" "${ANDROID_NDK_HOME:-$ANDROID_HOME}")
     rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+    # --rerun-tasks: Gradle does not know RUSTFLAGS, and would keep the library of a normal build.
     # Not stripped by cargo: uniffi-bindgen reads the symbol table. The Android plugin strips the AAR.
-    (cd bindings/kotlin && ./gradlew --no-daemon assembleRelease verifyAar)
+    (cd bindings/kotlin && ./gradlew --no-daemon --rerun-tasks assembleRelease verifyAar)
     files=(bindings/kotlin/envelopeq/build/outputs/aar/envelopeq-release.aar
       bindings/kotlin/envelopeq-uniffi/build/outputs/aar/envelopeq-uniffi-release.aar)
   else

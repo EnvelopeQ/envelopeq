@@ -97,6 +97,12 @@ test("the path check looks into an AAR and the classes.jar in it", () => {
   assert.equal(checkPaths("jar.aar", zip("classes.jar", zip("A.class", leak))).status, 1);
 });
 
+test("the path check accepts the empty classes.jar of a module without code", () => {
+  const empty = Buffer.concat([Buffer.from("PK\x05\x06"), Buffer.alloc(18)]);
+  assert.equal(checkPaths("empty-jar.aar", zip("classes.jar", empty)).status, 0);
+  assert.notEqual(checkPaths("cut.aar", zip("classes.jar", empty.subarray(0, 21))).status, 0);
+});
+
 test("the path check refuses an archive that does not unpack", () => {
   assert.notEqual(checkPaths("broken.aar", clean).status, 0);
   assert.notEqual(checkPaths("broken-jar.aar", zip("classes.jar", clean)).status, 0);

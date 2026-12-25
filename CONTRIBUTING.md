@@ -45,7 +45,15 @@ The native libraries are reproducible: `scripts/build-artifacts <target>` on the
 release gives the same bytes as the release. It writes the files, their `SHA256SUMS` and a
 `build-info.txt` to `dist/artifacts/<target>/`; run it without a target for the list. It needs
 bash, [rustup](https://rustup.rs), Node and, for `android`, the tools of
-[bindings/kotlin](bindings/kotlin/README.md). The path of the checkout must not contain a space.
+[bindings/kotlin](bindings/kotlin/README.md). The path of the checkout must not contain a space. Build on the system and architecture that
+`release-artifacts.yml` uses for the target.
+
+To compare, copy the line of your file from the `SHA256SUMS` of the release, and run in the output
+directory:
+
+```sh
+grep envelopeq.linux-x64-gnu.node path/to/release/SHA256SUMS | sha256sum -c
+```
 
 The repository pins Rust, the crates, the Android NDK and the Linux toolchain. It does not pin the
 MSVC linker, Xcode, the JDK and cargo-ndk: use the versions in the `build-info` file of the
