@@ -19,19 +19,20 @@ const METHOD_OVERRIDE = ["x-http-method-override", "x-http-method", "x-method-ov
 
 /**
  * Reads and opens the envelope of `req`, and turns the headers of `req` into those of the
- * plaintext request. If the server refuses the request, it is answered here and the result is
- * `undefined`.
+ * plaintext request. `target` gives the request target. If the server refuses the request, it is
+ * answered here and the result is `undefined`.
  */
 export async function openRequest(
   server: EnvelopeServer,
   req: IncomingMessage,
   res: ServerResponse,
-  target: string,
+  target: () => string,
 ): Promise<Opened | undefined> {
   const { headers } = req;
   const type = headers["content-type"];
   const length = headers["content-length"];
-  let refused = server.checkHead(type, length === undefined ? undefined : Number(length));
+  const checkHead = (size: number | undefined) => hideErrors(() => server.checkHead(type, size));
+  let refused = await checkHead(length === undefined ? undefined : Number(length));
   let body: Buffer | undefined;
   if (!refused) {
     if (req.readableDidRead || req.readableEnded || req.readableEncoding) {
@@ -39,7 +40,7 @@ export async function openRequest(
     }
     const read = await readBody(req, server.maxEnvelopeSize);
     if (typeof read === "number") {
-      refused = server.checkHead(type, read);
+      refused = await checkHead(read);
       if (!refused) throw new Error("the request body is over maxEnvelopeSize");
     } else {
       body = read;
@@ -53,13 +54,12 @@ export async function openRequest(
   }
 
   const contentType = headers["envelopeq-content-type"];
-  const request: EnvelopeRequest = {
+  const request: Omit<EnvelopeRequest, "target"> = {
     method: req.method ?? "",
-    target,
     contentType: typeof contentType === "string" ? contentType : "",
     body,
   };
-  const result = await open(server, request);
+  const result = await hideErrors(() => server.open({ ...request, target: target() }));
   if ("refused" in result) {
     sendEnvelope(res, result.refused);
     return undefined;
@@ -72,13 +72,17 @@ export async function openRequest(
   return result.opened;
 }
 
-/** Opens `request`. An internal error is replaced, because the error handlers answer in plaintext. */
-async function open(server: EnvelopeServer, request: EnvelopeRequest) {
+/**
+ * Runs code that is not of this package before the response is sealed. Its errors are replaced,
+ * because the error handlers answer in plaintext. The stack goes too: Express can print it.
+ */
+async function hideErrors<T>(run: () => T | Promise<T>): Promise<T> {
   try {
-    return await server.open(request);
+    return await run();
   } catch {
-    const error = new Error("the request envelope could not be opened");
-    throw Object.assign(error, { status: 500, statusCode: 500, expose: false });
+    const message = "the request envelope could not be opened";
+    const fixed = { status: 500, statusCode: 500, expose: false };
+    throw Object.assign(new Error(message), { stack: message, ...fixed });
   }
 }
 

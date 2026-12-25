@@ -71,12 +71,16 @@ errors included.
   `req.headers`, but not from `req.rawHeaders` and `req.headersDistinct`: `Range` and the `If-*`
   conditional headers, because an attacker could use them to test guesses of a response, and
   `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`, which could change the method.
+  `req.trailers` is not authenticated either, and nothing is removed from it.
 - **The target must be the one the client sent.** If a gateway changes the path, give a `target`
   function that rebuilds it, otherwise the open fails. Compute it from `req.originalUrl`, for example
   by adding a fixed prefix, and never from a header such as `X-Original-URI`. Whoever sets that
   header could send an envelope sealed for one route to another.
-- An internal error of the open goes to the error handlers as a fixed 500 without the original
-  message, because that response is not sealed.
+- An internal error of the open, or an error thrown by `target`, goes to the error handlers as a
+  fixed 500 without the original message and stack, because that response is not sealed.
+- **Error handlers must answer or pass the error on.** One that calls `next()` without the error lets
+  the routes run with a request that was not opened, and their answer is sent in plaintext.
+  `req.envelopeq` is only set after a successful open.
 - The response is collected and sent in one piece, so streaming does not work. A body over
   `maxResponseSize` (16 MiB by default) becomes a sealed 500 with an empty body.
 - 204 and 205 become 200 with an empty body, and 304 becomes 500, because a response envelope needs

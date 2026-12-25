@@ -47,7 +47,7 @@ export function envelopeq(server: EnvelopeServer, options: EnvelopeqOptions = {}
   }
   // Express 5 passes a rejection to the error handlers.
   return async (req, res, next) => {
-    const opened = await openRequest(server, req, res, target(req));
+    const opened = await openRequest(server, req, res, () => target(req));
     if (!opened) return;
     sealResponse(res, opened, maxResponseSize);
     const { body, deviceId } = opened;

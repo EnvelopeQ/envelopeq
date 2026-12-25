@@ -539,26 +539,53 @@ test("a hook on `writeHead` mounted inside, as on-headers does, can set a header
   }
 });
 
-test("an internal error of the open is not described in the response", async (t) => {
-  const seen: unknown[] = [];
-  const server = new FakeServer();
-  server.open = () => Promise.reject(Object.assign(new Error(CANARY), { status: 418 }));
-  // Without `env: "test"`, the default handler of Express answers with the stack.
-  const app = express().set("env", "development").use(envelopeq(server), never);
-  app.use(((error, _req, _res, next) => {
-    seen.push({ ...error, message: error.message, cause: error.cause });
-    next(error);
-  }) as express.ErrorRequestHandler);
-  // The default handler also logs the error, possibly after the answer.
-  const logged = new Promise((resolve) => t.mock.method(console, "error", resolve));
-  const answer = await send(await serve(t, app), "{}");
-  await logged;
-  assert.equal(answer.status, 500);
-  assert.equal(answer.raw.includes(CANARY), false);
-  const message = "the request envelope could not be opened";
-  assert.deepEqual(seen, [
-    { status: 500, statusCode: 500, expose: false, message, cause: undefined },
-  ]);
+test("an internal error before the seal is not described in the response", async (t) => {
+  const fail = (): never => {
+    throw Object.assign(new Error(CANARY), { status: 418 });
+  };
+  const tooLong = `${CHUNKED}65\r\n${"x".repeat(101)}\r\n0\r\n\r\n`;
+  const cases: Record<string, (server: FakeServer) => EnvelopeqOptions> = {
+    open: (server) => {
+      server.open = async () => fail();
+      return {};
+    },
+    target: () => ({ target: fail }),
+    "checkHead for the headers": (server) => {
+      server.checkHead = fail;
+      return {};
+    },
+    "checkHead for the bytes read": (server) => {
+      server.maxEnvelopeSize = 100;
+      server.checkHead = (_type, length) => (length === undefined ? undefined : fail());
+      return {};
+    },
+  };
+  for (const [name, setup] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const seen: unknown[] = [];
+      const server = new FakeServer();
+      // Without `env: "test"`, the default handler of Express answers with the stack.
+      const app = express()
+        .set("env", "development")
+        .use(envelopeq(server, setup(server)), never);
+      app.use(((error, _req, _res, next) => {
+        const { message, stack, cause } = error;
+        seen.push({ ...error, message, stack, cause });
+        next(error);
+      }) as express.ErrorRequestHandler);
+      // The default handler also logs the error, possibly after the answer.
+      const logged = new Promise((resolve) => t.mock.method(console, "error", resolve));
+      const port = await serve(t, app);
+      const chunked = name === "checkHead for the bytes read";
+      const answer = await (chunked ? sendRaw(port, tooLong) : send(port, "{}"));
+      await logged;
+      assert.equal(answer.status, 500);
+      assert.equal(answer.raw.includes(CANARY), false);
+      const message = "the request envelope could not be opened";
+      const fixed = { message, stack: message, cause: undefined };
+      assert.deepEqual(seen, [{ status: 500, statusCode: 500, expose: false, ...fixed }]);
+    });
+  }
 });
 
 test("the application does not run if the open fails or the client leaves", async (t) => {
