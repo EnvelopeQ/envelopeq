@@ -35,6 +35,7 @@ for (const build of builds) {
     for (const artifact of artifacts) {
       assert.match(artifact, /<sha256 value="[0-9a-f]{64}"/);
     }
+    assert.doesNotMatch(xml, /<also-trust\b/, "a second accepted checksum");
   });
 
   test(`${build}: aapt2 is listed for every operating system`, () => {
@@ -56,9 +57,12 @@ for (const build of builds) {
   });
 }
 
-test("CI does not turn verification off on the command line", () => {
+test("CI does not turn verification off or rewrite the checksums on the command line", () => {
+  // With --write-verification-metadata (-M) Gradle records a changed file instead of refusing it.
+  const forbidden =
+    /dependency[.-]verification|write-verification-metadata|\s-F[\s=]*(off|lenient)\b|\s-M[\s=]*(sha|md5|pgp)/;
   for (const file of ["impact-map.yml", ".github/workflows/ci.yml"]) {
     const text = readFileSync(join(root, file), "utf8");
-    assert.doesNotMatch(text, /dependency[.-]verification|\s-F[\s=]*(off|lenient)\b/, file);
+    assert.doesNotMatch(text, forbidden, file);
   }
 });
