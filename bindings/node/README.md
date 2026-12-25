@@ -146,6 +146,7 @@ npm run build -- --target x86_64-apple-darwin
 | `x86_64-apple-darwin`       | `@envelopeq/node-darwin-x64`      | cross-built, not loaded |
 | `x86_64-pc-windows-msvc`    | `@envelopeq/node-win32-x64-msvc`  | built and loaded        |
 
+The Linux prebuilds need glibc 2.17 or newer.
 Alpine Linux (musl) and Windows on ARM are not supported yet.
 
 ## Layout
