@@ -48,10 +48,3 @@ pub use manifest::{MAX_MANIFEST, Manifest, ManifestKey, ManifestState, Policy, v
 pub use policy::{Request, ServerKey, ServerKeys, check_request};
 pub use rand::{TryCryptoRng, TryRng};
 pub use server::{Opened, Refusal, ServerConfig, ServerContext, ServerResponse};
-
-/// Not API: no semver promise. The checks of 3.5 for the vector runners in `tests/`; it goes
-/// away when they run through [`ServerContext`] (T3.1, #23).
-#[doc(hidden)]
-pub mod __vector_tests {
-    pub use crate::checks::{DeviceSignatures, check_device, check_meta, record_request};
-}

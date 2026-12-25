@@ -1,10 +1,11 @@
 //! Runs `test-vectors/v1/request.json` against the core (spec 5.3).
 //!
-//! Every vector is put in one group by its expected result and runs through steps 1 to 6 of
-//! 1.3.5. The asserted counts make a vector added later fail instead of being skipped silently.
+//! Every vector is put in one group by its expected result and runs through
+//! `ServerContext`; `check_request` and `open` give the plaintext of step 7, which it does not.
+//! The asserted counts make a vector added later fail instead of being skipped silently.
 //!
-//! The checks of 3.5 run on every vector that opens. The vectors have no output for signing, so
-//! `seal_signed` (3.3.1) is checked by a round trip through `ServerContext`.
+//! The vectors have no output for signing, so `seal_signed` (3.3.1) is checked by a round trip
+//! through the same server.
 
 mod common;
 
@@ -13,13 +14,11 @@ use std::fmt::Debug;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use common::{Fixed, TestDevices, TestGuard, device_signatures, hex, request, server};
-use envelopeq_core::__vector_tests::{check_device, check_meta, record_request};
+use common::{Fixed, config, context, hex, received, request, server};
 use envelopeq_core::{
     BoundValues, Clock, ConfigError, DeviceKey, DeviceSignatures, EcdsaSigner, EnvelopeError,
     Insert, ManifestKey, Opened, Partition, Refusal, ReplayGuard, Request, RequestContext,
-    Response, ServerConfig, ServerContext, ServerResponse, Suite, check_request, open,
-    open_response, seal, seal_response, seal_signed,
+    ServerContext, Suite, check_request, open, open_response, seal, seal_signed,
 };
 use libcrux_ecdsa::{DigestAlgorithm, p256};
 use serde_json::Value;
@@ -58,7 +57,6 @@ fn request_vectors() {
     let max = policy.max_envelope_size();
 
     let now = file["server"]["now"].as_u64().unwrap();
-    let devices = TestDevices::new(&file);
 
     let mut counts = HashMap::new();
     // Results of steps 1 to 6 by code.
@@ -70,7 +68,27 @@ fn request_vectors() {
         let g = group(v);
         *counts.entry(g).or_insert(0) += 1;
         let body = hex(&v["body"]);
-        let checked = check_request(&request(v, &body), &keys, &policy, now);
+        let http = request(v, &body);
+        let checked = check_request(&http, &keys, &policy, now);
+        let context = context(&file, v);
+        let result = context.open(&http, false, &mut Fixed(vec![7; 32]));
+        if matches!(g, Group::BeforeOpen | Group::E201) {
+            let refusal = result.as_ref().err();
+            let refusal = refusal.unwrap_or_else(|| panic!("{id}: opened"));
+            let (expected, r) = (&v["expected"], &refusal.response);
+            assert_eq!(
+                Some(refusal.error.code()),
+                expected["error"].as_str(),
+                "{id}"
+            );
+            assert_eq!(Some(r.status.into()), expected["status"].as_u64(), "{id}");
+            assert_eq!(r.content_type, "application/problem+json", "{id}");
+            assert!(r.envelopeq_content_type.is_none(), "{id}: inner type");
+            assert!(
+                r.body == expected["body"].as_str().unwrap().as_bytes(),
+                "{id}: body"
+            );
+        }
         if g == Group::BeforeOpen {
             let code = checked.err().map(|e| e.code());
             assert_eq!(code, v["expected"]["error"].as_str(), "{id}");
@@ -90,7 +108,7 @@ fn request_vectors() {
         }
         let seal_in = &v["seal"];
         let plaintext = hex(&seal_in["plaintext"]);
-        let (pt, server_ctx) = opened.unwrap_or_else(|e| panic!("{id}: open: {e}"));
+        let (pt, _) = opened.unwrap_or_else(|e| panic!("{id}: open: {e}"));
         assert!(*pt == plaintext, "{id}: opened plaintext differs");
 
         let (envelope, client_ctx) = seal(
@@ -106,42 +124,31 @@ fn request_vectors() {
         assert!(envelope == body, "{id}: sealed envelope differs from body");
 
         let expected = &v["expected"];
-        let guard = TestGuard::new(&file, v);
         let want = expected.get("error").map_or("ok", |e| e.as_str().unwrap());
         *checks.entry(want).or_default() += 1;
-        let result = check_meta(&pt, now, device_signatures(v))
-            .and_then(|c| check_device(c, Some(&devices), keys.service(), &parts, &bound))
-            .and_then(|a| record_request(&guard, keys.service(), a));
         match result {
-            Ok((device_id, app_body)) => {
+            Ok(opened) => {
                 assert_eq!(want, "ok", "{id}: passed 3.5");
-                assert!(app_body == hex(&expected["body"]), "{id}: body differs");
+                assert!(
+                    opened.body() == hex(&expected["body"]),
+                    "{id}: body differs"
+                );
                 let want_id = &expected["device_id"];
                 let want_id = (!want_id.is_null()).then(|| hex(want_id));
-                assert!(
-                    device_id.map(|d| d.to_vec()) == want_id,
-                    "{id}: device_id differs"
-                );
+                let device_id = opened.device_id().map(|d| d.to_vec());
+                assert!(device_id == want_id, "{id}: device_id differs");
             }
-            Err(e) => {
-                assert_eq!(e.code(), want, "{id}");
-                let (status, problem) = e
-                    .problem(now)
-                    .unwrap_or_else(|| panic!("{id}: no problem response"));
-                assert_eq!(Some(u64::from(status)), expected["status"].as_u64(), "{id}");
-                // Through the request's context, as the server sends it and the client reads it.
-                let inner = b"application/envelopeq-problem+json";
-                let mut nonce = Fixed(vec![7; 32]);
-                let sealed = seal_response(&server_ctx, status, inner, &problem, &mut nonce)
-                    .unwrap_or_else(|e| panic!("{id}: seal response: {e}"));
-                let response = Response {
-                    status,
-                    content_type: Some(b"application/envelopeq-response"),
-                    content_encoding: None,
-                    envelopeq_content_type: Some(inner),
-                    body: &sealed,
-                };
-                let read = open_response(&client_ctx, &response, max)
+            Err(Refusal { error, response }) => {
+                assert_eq!(error.code(), want, "{id}");
+                assert_eq!(
+                    Some(response.status.into()),
+                    expected["status"].as_u64(),
+                    "{id}"
+                );
+                let inner = response.envelopeq_content_type.as_deref();
+                assert!(inner == Some(PROBLEM), "{id}: inner type");
+                // As the client reads it.
+                let read = open_response(&client_ctx, &received(&response), max)
                     .unwrap_or_else(|e| panic!("{id}: open response: {e}"));
                 assert!(
                     *read == expected["problem"].as_str().unwrap().as_bytes(),
@@ -248,45 +255,6 @@ impl Client {
 
     fn keystore_calls(&self) -> usize {
         self.keystore.1.load(Ordering::Relaxed)
-    }
-}
-
-/// A clock that always gives this time.
-struct At(u64);
-
-impl Clock for At {
-    fn now(&self) -> u64 {
-        self.0
-    }
-}
-
-/// The server of a request vector: that of `request.json`, with the vector's own settings.
-fn config(file: &Value, vector: &Value) -> ServerConfig {
-    let (keys, policy) = server(file);
-    let now = file["server"]["now"].as_u64();
-    ServerConfig {
-        keys,
-        policy,
-        device_signatures: device_signatures(vector),
-        replay_guard: Arc::new(TestGuard::new(file, vector)),
-        devices: Some(Arc::new(TestDevices::new(file))),
-        clock: Arc::new(At(now.unwrap_or_else(|| panic!("no now")))),
-    }
-}
-
-/// The context of [`config`].
-fn context(file: &Value, vector: &Value) -> ServerContext {
-    ServerContext::new(config(file, vector)).unwrap_or_else(|_| panic!("server config"))
-}
-
-/// A server's response as the client receives it.
-fn received(r: &ServerResponse) -> Response<'_> {
-    Response {
-        status: r.status,
-        content_type: Some(r.content_type.as_bytes()),
-        content_encoding: None,
-        envelopeq_content_type: r.envelopeq_content_type.as_deref(),
-        body: &r.body,
     }
 }
 
