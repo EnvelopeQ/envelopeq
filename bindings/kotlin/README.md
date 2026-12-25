@@ -47,8 +47,10 @@ is faster. `verifyAar` always needs all four.
 
 Gradle refuses a dependency or plugin whose SHA-256 is not in
 `gradle/verification-metadata.xml`. Only `*-sources.jar` and `*-javadoc.jar` are accepted without
-one: an IDE downloads them, and no build uses them. After a version change, update the file in a clean checkout,
-with an empty Gradle home, because a used one hides entries:
+one: an IDE downloads them, and no build uses them.
+
+After a version change, update the file in a clean checkout, with an empty Gradle home, because a
+used one hides entries:
 
 ```sh
 GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --no-daemon -PrustAbis=arm64-v8a \
